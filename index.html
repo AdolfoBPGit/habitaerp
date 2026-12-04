@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>HabitaERP</title>
+  <meta name="theme-color" content="#0f766e">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Pantalla de acceso -->
+  <main id="vista-login" class="login" hidden>
+    <form id="form-login" class="tarjeta login-caja" autocomplete="on">
+      <h1>🏠 HabitaERP</h1>
+      <p class="suave">Control de rentas</p>
+      <label>Correo
+        <input type="email" id="login-email" autocomplete="username" required>
+      </label>
+      <label>Contraseña
+        <input type="password" id="login-pass" autocomplete="current-password" required>
+      </label>
+      <button class="btn primario" type="submit">Entrar</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </main>
+
+  <!-- App -->
+  <div id="vista-app" hidden>
+    <header class="barra">
+      <div>
+        <strong>🏠 HabitaERP</strong>
+        <span id="rol-etiqueta" class="chip"></span>
+      </div>
+      <button id="btn-salir" class="btn texto" type="button">Salir</button>
+    </header>
+
+    <main id="contenido" class="contenido" aria-live="polite"></main>
+
+    <nav class="tabs" aria-label="Secciones">
+      <button data-tab="cobranza" class="activa"><span>💬</span>Cobranza</button>
+      <button data-tab="pagos"><span>💵</span>Pagos</button>
+      <button data-tab="cuartos"><span>🛏️</span>Cuartos</button>
+      <button data-tab="revision"><span>✅</span>Revisión</button>
+    </nav>
+  </div>
+
+  <!-- Ventana de captura / detalle -->
+  <dialog id="modal"></dialog>
+  <div id="aviso" class="aviso" role="status"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+*_PRIVADO.sql
+respaldo/
+*.xlsx
+*.json
+*.docx
+*.MD
+!manifest.webmanifest
