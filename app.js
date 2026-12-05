@@ -15,7 +15,7 @@
      1. Conexión y estado      4. Cobranza del día
      2. Utilidades             5. Registrar pago
      3. Sesión y navegación    6. Pagos · Cuartos · Revisión
-                               7. Menú "Más" · Gastos · Consumo (Fase 2)
+                               7. Menú "Más" · Gastos · Consumo · Cierre de mes (Fase 2)
    ===================================================================== */
 
 // ---------- 1. Conexión y estado ----------
@@ -145,7 +145,7 @@ function irA(tab) {
   const PRINCIPALES = ["cobranza", "pagos", "cuartos", "revision"];
   const marcada = PRINCIPALES.includes(tab) ? tab : "mas";
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("activa", b.dataset.tab === marcada));
-  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo };
+  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres };
   $("#contenido").innerHTML = '<p class="vacio">Cargando…</p>';
   vistas[tab]().catch(falla);
 }
@@ -409,6 +409,7 @@ async function vistaRevision() {
 const MODULOS = [
   { tab: "gastos", ico: "🧾", titulo: "Gastos", desc: "Recibos de luz, agua, internet y otros gastos", soloPropietario: true },
   { tab: "consumo", ico: "⚡", titulo: "Consumo", desc: "Luz por medidor, agua e internet: costo y variación", soloPropietario: true },
+  { tab: "cierres", ico: "🔒", titulo: "Cierre de mes", desc: "Cerrar y reabrir meses; foto financiera del cierre", soloPropietario: true },
 ];
 async function vistaMas() {
   const visibles = MODULOS.filter((m) => !m.soloPropietario || estado.rol === "propietario");
@@ -714,6 +715,150 @@ async function vistaConsumo() {
 
   $("#fc-cat").onchange = (e) => { estado.filtroConsumo.categoria = e.target.value; irA("consumo"); };
   $("#fc-gastos").onclick = () => irA("gastos");
+}
+
+// ---------- 7d. Cierre y reapertura de mes (solo propietario) ----------
+// Fuentes:
+//  · v_estado_meses: un renglón por mes con cargos, pagados, pendientes, pagos_sin_cerrar, cerrado, cerrado_en
+//    y recomendado_cerrar (mes ya terminado con pagos cobrados sin congelar). La base decide la recomendación.
+//  · v_cierres: la "foto financiera" guardada al cerrar (renta facturada/cobrada, recargos, gastos, utilidad).
+//  · v_metricas_mensuales: los mismos números HOY, para comparar contra la foto y detectar cambios posteriores.
+// Acciones: rpc cerrar_mes(p_periodo) y reabrir_mes(p_periodo), siempre con confirmación. El cierre es manual.
+// Reglas (las hace cumplir la base): cerrar congela los pagos cobrados; los cargos pendientes se pueden seguir
+// cobrando y después el mes vuelve a quedar "recomendado cerrar" para congelarlos; reabrir es para corregir,
+// borra la foto, y al volver a cerrar se regenera.
+
+// Fecha y hora local de un timestamptz (es un instante absoluto, aquí sí aplica Date).
+function fechaHora(ts) {
+  if (!ts) return "—";
+  const d = new Date(ts);
+  return `${d.getDate()} ${MESES[d.getMonth()]} ${d.getFullYear()}, ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+// Conceptos de la foto financiera: [columna, etiqueta]. Mismos nombres en v_cierres y v_metricas_mensuales.
+const CONCEPTOS_FOTO = [
+  ["renta_facturada", "Renta facturada"], ["renta_cobrada", "Renta cobrada"], ["recargos_cobrados", "Recargos cobrados"],
+  ["gastos_operativos", "Gastos operativos"], ["inversiones", "Inversiones"], ["utilidad_operativa", "Utilidad operativa"],
+];
+// v_cierres trae una fila por cada mes cerrado; las columnas de dinero vienen vacías si el cierre no tiene foto
+// (cierres hechos antes de que existiera la foto financiera).
+const conFoto = (f) => !!f && f.renta_facturada != null;
+
+async function vistaCierres() {
+  if (estado.rol !== "propietario") {
+    $("#contenido").innerHTML = '<p class="vacio">El cierre de mes solo lo hace el propietario.</p>';
+    return;
+  }
+  const [em, ci, mt] = await Promise.all([
+    db.from("v_estado_meses").select("*").order("periodo", { ascending: false }),
+    db.from("v_cierres").select("*"),
+    db.from("v_metricas_mensuales").select("*"),
+  ]);
+  if (em.error) throw em.error;
+  if (ci.error) throw ci.error;
+  if (mt.error) throw mt.error;
+  const meses = em.data || [];
+  const fotoDe = (p) => (ci.data || []).find((c) => c.periodo === p);
+  const hoyDe = (p) => (mt.data || []).find((x) => x.mes === p);
+  const actual = primerDiaMesISO();
+  const recomendados = meses.filter((x) => x.recomendado_cerrar);
+
+  $("#contenido").innerHTML = `
+    ${recomendados.length ? `<div class="tarjeta" style="border-color: var(--ambar)">
+      <span class="etq aviso">Recordatorio</span>
+      <p style="margin:6px 0 0">${recomendados.length === 1 ? "Este mes ya terminó y tiene" : "Estos meses ya terminaron y tienen"} pagos cobrados sin congelar:
+        <b>${recomendados.map((x) => mesAnio(x.periodo)).join(", ")}</b>. Ciérralos cuando ya se haya cobrado lo esperado.</p></div>`
+      : '<div class="kpi"><small>Cierres</small><b>✅ Sin meses pendientes de cerrar</b></div>'}
+    <div class="lista">${meses.map((x) => {
+      const enCurso = x.periodo >= actual; // texto 'YYYY-MM-DD' se compara bien
+      const etq = x.cerrado
+        ? '<span class="etq info">🔒 Cerrado</span>'
+        : enCurso ? '<span class="etq ok">Mes en curso</span>' : '<span class="etq aviso">Abierto</span>';
+      const foto = x.cerrado ? fotoDe(x.periodo) : null;
+      return `<article class="tarjeta">
+        <div class="fila"><div><strong>${mesAnio(x.periodo)}</strong><br>
+          <span class="suave">${x.cerrado ? "Cerrado el " + fechaHora(x.cerrado_en) : "Sin cerrar"}</span></div>
+          <div style="text-align:right">${etq}${x.recomendado_cerrar ? '<br><span class="etq aviso" style="margin-top:4px">Recomendado cerrar</span>' : ""}</div></div>
+        <p class="suave" style="margin:6px 0 0">${x.cargos} cargo(s) · ${x.pagados} pagado(s) · ${x.pendientes} pendiente(s)${Number(x.pagos_sin_cerrar) > 0 ? ` · <b>${x.pagos_sin_cerrar} pago(s) sin congelar</b>` : ""}</p>
+        <div class="acciones">
+          ${!x.cerrado ? `<button class="btn primario" data-cerrar="${esc(x.periodo)}" type="button">Cerrar mes</button>` : ""}
+          ${x.cerrado && (Number(x.pagos_sin_cerrar) > 0 || !conFoto(foto)) ? `<button class="btn primario" data-cerrar="${esc(x.periodo)}" type="button">Volver a cerrar</button>` : ""}
+          ${x.cerrado ? `<button class="btn" data-foto="${esc(x.periodo)}" type="button">${conFoto(foto) ? "Ver foto" : "Sin foto"}</button>` : ""}
+          ${x.cerrado ? `<button class="btn peligro" data-reabrir="${esc(x.periodo)}" type="button">Reabrir</button>` : ""}
+        </div></article>`;
+    }).join("") || '<p class="vacio">Aún no hay meses con cargos.</p>'}</div>`;
+
+  const porPeriodo = (p) => meses.find((x) => x.periodo === p);
+
+  // Cerrar (o volver a cerrar). Si el mes aún no termina se advierte antes.
+  $("#contenido").querySelectorAll("[data-cerrar]").forEach((b) => b.addEventListener("click", async () => {
+    const x = porPeriodo(b.dataset.cerrar);
+    const aviso1 = x.periodo >= actual
+      ? `⚠ ${mesAnio(x.periodo)} todavía no termina. Lo normal es cerrarlo cuando termine y ya se haya cobrado lo esperado.\n\n` : "";
+    const texto = `${aviso1}¿${x.cerrado ? "Volver a cerrar" : "Cerrar"} ${mesAnio(x.periodo)}?\n\n` +
+      `· ${x.pagos_sin_cerrar} pago(s) cobrado(s) quedarán congelados como historial fijo.\n` +
+      `· ${x.pendientes} cargo(s) pendiente(s) se podrán seguir cobrando.\n` +
+      `· Se guardará la foto financiera del mes.`;
+    if (!confirm(texto)) return;
+    b.disabled = true;
+    const { error } = await db.rpc("cerrar_mes", { p_periodo: x.periodo });
+    b.disabled = false;
+    if (error) return falla(error);
+    aviso(`${mesAnio(x.periodo)} cerrado`);
+    irA("cierres");
+  }));
+
+  // Reabrir: solo para corregir; borra la foto y hay que volver a cerrar.
+  $("#contenido").querySelectorAll("[data-reabrir]").forEach((b) => b.addEventListener("click", async () => {
+    const x = porPeriodo(b.dataset.reabrir);
+    const texto = `¿Reabrir ${mesAnio(x.periodo)}?\n\n` +
+      `Reabrir es SOLO para corregir un error:\n` +
+      `· Los pagos del mes dejarán de estar congelados.\n` +
+      `· Se borrará la foto financiera del cierre.\n` +
+      `· Al terminar la corrección, vuelve a cerrar el mes (la foto se regenera).\n\nQuedará registrado en la bitácora.`;
+    if (!confirm(texto)) return;
+    b.disabled = true;
+    const { error } = await db.rpc("reabrir_mes", { p_periodo: x.periodo });
+    b.disabled = false;
+    if (error) return falla(error);
+    aviso(`${mesAnio(x.periodo)} reabierto: corrige y vuelve a cerrarlo`);
+    irA("cierres");
+  }));
+
+  // Foto financiera del cierre contra los números de hoy.
+  $("#contenido").querySelectorAll("[data-foto]").forEach((b) => b.addEventListener("click", () => {
+    const x = porPeriodo(b.dataset.foto);
+    modalFotoCierre(x, fotoDe(x.periodo), hoyDe(x.periodo));
+  }));
+}
+
+// Ventana con la foto financiera guardada al cerrar y los números actuales del mismo mes.
+// La diferencia solo se resta para señalar qué cambió después del cierre (ambos valores vienen de la base).
+function modalFotoCierre(x, foto, hoy) {
+  const m = $("#modal");
+  const filas = CONCEPTOS_FOTO.map(([col, etiqueta]) => {
+    const a = foto?.[col], h = hoy?.[col];
+    const dif = a != null && h != null ? Number(h) - Number(a) : null;
+    const cambio = dif != null && Math.abs(dif) >= 0.5;
+    return `<tr class="${cambio ? "cambio" : ""}"><td>${etiqueta}</td>
+      <td class="num">${a != null ? dinero(a) : "—"}</td>
+      <td class="num">${h != null ? dinero(h) : "—"}</td>
+      <td class="num">${dif == null ? "—" : cambio ? (dif > 0 ? "+" : "−") + dinero(Math.abs(dif)) : "="}</td></tr>`;
+  }).join("");
+  const tieneFoto = conFoto(foto);
+  const hayCambios = tieneFoto && CONCEPTOS_FOTO.some(([col]) => foto?.[col] != null && hoy?.[col] != null && Math.abs(Number(hoy[col]) - Number(foto[col])) >= 0.5);
+  m.innerHTML = `<h2>Foto de ${mesAnio(x.periodo)}</h2>
+    <p class="suave">Cerrado el ${fechaHora(x.cerrado_en)}${foto ? ` · ${foto.pagos_cerrados} pago(s) congelado(s), ${foto.pagos_pendientes} pendiente(s) al cerrar` : ""}</p>
+    ${tieneFoto ? `<div class="tabla-scroll"><table>
+      <thead><tr><th>Concepto</th><th class="num">Al cerrar</th><th class="num">Hoy</th><th class="num">Dif.</th></tr></thead>
+      <tbody>${filas}</tbody></table></div>
+      <p class="suave" style="margin-top:8px">${hayCambios
+        ? "⚠ Hay cambios después del cierre (por ejemplo, un pendiente que se cobró o un gasto corregido). Si son correctos, vuelve a cerrar el mes para actualizar la foto."
+        : "✅ Los números de hoy coinciden con la foto del cierre."}</p>`
+      : '<p class="vacio">Este cierre no tiene foto financiera (se hizo antes de que existiera). Vuelve a cerrar el mes para generarla.</p>'}
+    <div class="acciones"><button class="btn" id="foto-cerrar" type="button">Regresar</button></div>`;
+  m.showModal();
+  $("#foto-cerrar").onclick = () => m.close();
 }
 
 iniciar();
