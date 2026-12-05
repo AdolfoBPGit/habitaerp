@@ -26,7 +26,7 @@ PWA de control de rentas de 20 cuartos para estudiantes (edificios A y B). La us
 La app obtiene el rol con `rpc("rol_actual")` y debe ocultar lo que el rol no puede usar (la base lo impide de todos modos).
 
 ## Contrato con la base de datos (Fase 1 · ya en uso)
-Vistas: `v_cobranza`, `v_pagos`, `v_vigencia_actual`, `v_resumen_cobranza`, `v_revision`. Tabla: `metodos_pago`.
+Vistas: `v_cobranza` (desde Fase 3 la pantalla usa `v_seguimiento_cobranza`), `v_pagos`, `v_vigencia_actual`, `v_resumen_cobranza`, `v_revision`. Tabla: `metodos_pago`.
 Funciones: `rol_actual()`, `registrar_pago(p_cuarto, p_periodo, p_fecha, p_metodo, p_pago_id)` (`p_pago_id` opcional; obligatorio en la práctica si hay relevo de inquilinos, ver Fase 2), `generar_cargos(p_periodo)`.
 Nota: `v_cobranza` tiene la columna nueva `pago_id` (al final) desde `06_fase2.sql`.
 
@@ -69,7 +69,7 @@ Reglas (las hace cumplir la base; la app solo avisa antes y muestra el mensaje d
 - El umbral de alerta de consumo es el parámetro `alerta_consumo_pct` (**30 %**); la app usa la columna `alerta` de `v_gastos`, no recalcula.
 
 ### Medidores y consumo
-`from("v_consumo_medidor")` → `mes, categoria ('Luz','Agua','Internet'), medidor ('General' para agua e internet), monto, consumo, costo_unitario, cuartos_atendidos (solo luz), promedio_previo, variacion, alerta, umbral_alerta` (las dos últimas desde `07_alerta_consumo.sql`). `promedio_previo` y `variacion` se calculan **solo sobre el monto en pesos**. Marcar en rojo cuando `alerta` sea true; **no** comparar contra un porcentaje fijo en JS: el umbral es el parámetro `alerta_consumo_pct` y llega en `umbral_alerta`. No hay captura de lecturas de medidor: solo el recibo con su consumo.
+`from("v_consumo_medidor")` → `mes, categoria ('Luz','Agua','Internet'), medidor ('General' para agua e internet), monto, consumo, costo_unitario, cuartos_atendidos (solo luz), promedio_previo, variacion, alerta, umbral_alerta` (las dos últimas desde `08_cobranza_seguimiento.sql`). `promedio_previo` y `variacion` se calculan **solo sobre el monto en pesos**. Marcar en rojo cuando `alerta` sea true; **no** comparar contra un porcentaje fijo en JS: el umbral es el parámetro `alerta_consumo_pct` y llega en `umbral_alerta`. No hay captura de lecturas de medidor: solo el recibo con su consumo.
 
 ### Cierre y reapertura de mes (solo propietario)
 - `from("v_estado_meses")` → `periodo, cargos, pagados, pendientes, pagos_sin_cerrar, cerrado, cerrado_en, recomendado_cerrar`.
@@ -114,6 +114,26 @@ Reglas (las aplica la base; muestra sus mensajes):
 - Pantalla sugerida: sección "Depósitos" con filtro "Pendientes de liquidar" (`pendiente_liquidar`). En el formulario de alta y en la edición de la estancia, el depósito puede seguir capturándose con `p_deposito` / `update estancias.deposito`: la base lo sincroniza con la tabla de depósitos.
 - La utilidad (gráficas y cierre) ahora es: `renta_cobrada + recargos_cobrados + retenciones_deposito − gastos_operativos`.
 
+### Seguimiento de cobranza (propietario y administrador · Fase 3 · requiere `08_cobranza_seguimiento.sql`)
+El seguimiento se anota sobre el **cargo** (`pago_id`), no sobre el cuarto: en un relevo cada inquilino tiene el suyo.
+| Uso | Llamada |
+|---|---|
+| Lista de Cobranza con seguimiento | `from("v_seguimiento_cobranza")`: **todas** las columnas de `v_cobranza` + `contactos, ultimo_contacto, ultimo_medio, ultima_nota, promesa_fecha, promesa_vencida, dias_desde_contacto, requiere_seguimiento`. La pantalla Cobranza debe leer esta vista en lugar de `v_cobranza`. |
+| Encabezado | `from("v_seguimiento_resumen")` (una fila): `vencidos, requieren_seguimiento, promesas_vencidas, promesas_vigentes, monto_vencido, monto_requiere_seguimiento` |
+| Historial de un cargo | `from("v_contactos_cobranza").eq("pago_id", id)` → `id, pago_id, cuarto, periodo, inquilino, fecha_contacto, medio, nota, promesa_fecha, registrado_por, creado_en, cargo_pagado` |
+| Anotar contacto | `rpc("registrar_contacto", {p_pago_id, p_medio, p_nota, p_promesa, p_fecha})` (`p_medio`: `WhatsApp`, `Llamada` o `Presencial`; `p_fecha` por omisión hoy) |
+| Borrar contacto | `rpc("borrar_contacto", {p_id})` |
+| Mensaje de WhatsApp | `rpc("fn_mensaje_cobranza", {p_pago_id, p_tipo})` → `{tipo, telefono, telefono_wa, mensaje}` (`p_tipo` opcional: `recordatorio`, `vencido`, `promesa`; sin tipo la base elige) |
+Reglas (las aplica la base; muestra sus mensajes con `falla(error)`):
+- Un contacto necesita **nota o fecha de promesa**. La fecha no puede ser futura ni anterior al mes del cargo; la promesa no puede ser anterior al contacto ni pasar de 30 días (`dias_max_promesa`). Solo cargos pendientes de mes en curso o anterior.
+- **La promesa vigente es la del último contacto**: si el último contacto no trae promesa, no hay promesa. `promesa_vencida` = la promesa ya pasó y el cargo sigue sin pagar.
+- `requiere_seguimiento` lo calcula la base: cargo `Vencido` y (promesa vencida, o sin promesa vigente y sin contacto en los últimos 7 días, `dias_entre_contactos`). Con promesa de hoy o futura no requiere. Marca estas filas y ordénalas arriba; **no recalcules** esto en JavaScript.
+- Cobranza muestra por cargo: medio y fecha del último contacto, "Promesa: dd mmm" y una etiqueta roja "Promesa vencida". Detalle del cargo: historial + botón "Anotar contacto" + botón "WhatsApp".
+- **WhatsApp:** abre `https://wa.me/${telefono_wa}?text=${encodeURIComponent(mensaje)}`. Si `telefono_wa` es `null`, avisa que falta un teléfono válido y deja copiar el mensaje. Permite elegir el tipo de mensaje y **editar el texto antes de abrir WhatsApp**. Tras abrirlo, ofrece "Anotar contacto" con medio WhatsApp ya elegido. La app nunca envía nada sola.
+- Borrar: el propietario cualquier contacto; el administrador solo uno suyo de las últimas 24 horas (oculta el botón cuando no aplique, la base lo impide).
+- Un cargo pagado sale de la lista; su historial se conserva y sigue visible en `v_contactos_cobranza` (`cargo_pagado`).
+- El respaldo incluye la tabla `cobranza_seguimiento`.
+
 ### Alta de inquilinos
 Los campos del formulario son los de `alta_inquilino` (arriba). **No agregar** contacto de emergencia, correo ni escuela. Para mover a un inquilino de cuarto usa `cambiar_cuarto` (siguiente sección).
 
@@ -128,7 +148,7 @@ Cinco gráficas, últimos 12 meses (filtrar en la app; la lógica ya viene calcu
 Gráficas con SVG/canvas propios o una librería desde CDN con versión fija (cdnjs/jsdelivr), sin compilación.
 
 ### Respaldo (solo propietario)
-- `rpc("exportar_respaldo")` → JSON con una clave por tabla (`app_config, metodos_pago, medidores, cuartos, parametros, categorias_gasto, inquilinos, estancias, vigencias, pagos, cierres_mes, cierres_mes_fin, gastos, pronto_pago_aprobados, depositos` y `generado_en`). Una sola llamada alimenta **dos descargas**:
+- `rpc("exportar_respaldo")` → JSON con una clave por tabla (`app_config, metodos_pago, medidores, cuartos, parametros, categorias_gasto, inquilinos, estancias, vigencias, pagos, cierres_mes, cierres_mes_fin, gastos, pronto_pago_aprobados, depositos, cobranza_seguimiento` y `generado_en`). Una sola llamada alimenta **dos descargas**:
   - `respaldo_AAAA-MM-DD.json` (Blob + enlace): es el que sirve para restaurar.
   - `respaldo_AAAA-MM-DD.xlsx`: un libro con una hoja por tabla, para abrir y consultar (no se usa para restaurar). Generarlo en el navegador con SheetJS (`xlsx`) desde CDN con versión fija (jsdelivr o cdnjs), sin compilación. Si la librería no carga, ofrecer al menos el JSON.
 - `rpc("ultimo_respaldo")` → `{fecha, dias, recordar}`: mostrar el recordatorio al propietario cuando `recordar` es true (nunca respaldó o pasaron 30 días; el umbral es el parámetro `dias_recordatorio_respaldo`). Para el administrador siempre llega `false`: no mostrar nada.

@@ -94,16 +94,8 @@ function telefonoWA(tel) {
   if (d.length === 12 && d.startsWith("52")) return d;
   return d.length >= 10 ? d : "";
 }
-// Arma el enlace wa.me con el mensaje de cobro. El total ya incluye el recargo vigente (lo calcula la base).
-function enlaceWA(r) {
-  const num = telefonoWA(r.telefono);
-  if (!num) return "";
-  const nombre = String(r.inquilino || "").split(" ")[0];
-  const recargo = Number(r.recargo) > 0 ? ` (incluye recargo de ${dinero(r.recargo)})` : "";
-  const msg = `Hola ${nombre}, te escribo para recordarte el pago de la renta del cuarto ${r.cuarto} de ${mesAnio(r.periodo)}. ` +
-    `Total a la fecha: ${dinero(r.total_a_cobrar)}${recargo}. ¡Gracias!`;
-  return `https://wa.me/${num}?text=${encodeURIComponent(msg)}`;
-}
+// 'YYYY-MM-DD' → '5 dic' (para la fecha de promesa en la lista de Cobranza).
+function diaMes(f) { if (!f) return "—"; const [, m, d] = String(f).split("-"); return `${+d} ${MESES[+m - 1]}`; }
 
 // ---------- 3. Sesión y navegación ----------
 // Arranque: registra el service worker (instalación/offline), revisa si ya hay sesión y decide la pantalla.
@@ -130,6 +122,9 @@ async function entrarApp() {
     return;
   }
   estado.rol = data;
+  // Usuario actual: el administrador solo puede borrar contactos de cobranza que anotó él (para ocultar el botón).
+  const { data: ses } = await db.auth.getSession();
+  estado.uid = ses?.session?.user?.id || null;
   $("#rol-etiqueta").textContent = data;
   $("#vista-login").hidden = true;
   $("#vista-app").hidden = false;
@@ -163,21 +158,29 @@ function irA(tab) {
   vistas[tab]().catch(falla);
 }
 
-// ---------- 4. Cobranza del día ----------
-// Fuente: vista v_cobranza (solo cargos SIN pago hasta el mes actual, ordenados por más días de atraso)
-// y v_resumen_cobranza (indicadores del mes). Estados: "En gracia" (antes del día 15) y "Vencido"
-// (desde el día 15, cuando empieza el recargo semanal). Los montos NO se calculan aquí.
+// ---------- 4. Cobranza del día (con seguimiento · Fase 3) ----------
+// Fuentes:
+//  · v_seguimiento_cobranza: todas las columnas de v_cobranza (solo cargos SIN pago hasta el mes actual) +
+//    contactos, ultimo_contacto, ultimo_medio, ultima_nota, promesa_fecha, promesa_vencida,
+//    dias_desde_contacto y requiere_seguimiento. Todo lo calcula la base; aquí NO se recalcula.
+//  · v_seguimiento_resumen (una fila): vencidos, requieren_seguimiento, promesas_vencidas, promesas_vigentes,
+//    monto_vencido, monto_requiere_seguimiento.
+//  · v_resumen_cobranza: % de cobranza del mes.
+// Estados: "En gracia" y "Vencido" (cuando empieza el recargo semanal). El seguimiento se anota sobre el
+// CARGO (pago_id): en un relevo hay dos cargos del mismo cuarto y mes, cada uno con su historial.
 async function vistaCobranza() {
-  const [cob, res] = await Promise.all([
-    db.from("v_cobranza").select("*"),
+  const [cob, sres, res] = await Promise.all([
+    db.from("v_seguimiento_cobranza").select("*"),
+    db.from("v_seguimiento_resumen").select("*").maybeSingle(),
     db.from("v_resumen_cobranza").select("*").eq("periodo", primerDiaMesISO()).maybeSingle(),
   ]);
   if (cob.error) throw cob.error;
-  const filas = cob.data || [];
+  if (sres.error) throw sres.error;
+  // Los que requieren seguimiento van arriba; dentro de cada grupo se respeta el orden de la vista
+  // (más días de atraso primero). sort es estable, así que solo se reordena por la bandera de la base.
+  const filas = (cob.data || []).slice().sort((a, b) => (b.requiere_seguimiento ? 1 : 0) - (a.requiere_seguimiento ? 1 : 0));
   const r = res.data;
-  const vencido = filas.filter((f) => f.estado === "Vencido");
-  const totalVenc = vencido.reduce((s, f) => s + Number(f.total_a_cobrar), 0);
-  const totalGracia = filas.filter((f) => f.estado !== "Vencido").reduce((s, f) => s + Number(f.total_a_cobrar), 0);
+  const s = sres.data || {};
   const pct = r?.pct_cobranza != null ? Math.round(r.pct_cobranza * 100) : null;
   // Relevo en el mismo mes: un cuarto puede traer dos cargos del mismo periodo (uno por inquilino).
   // Se cuentan las filas por cuarto+periodo solo para mostrar el teléfono y distinguirlas; el cargo
@@ -186,8 +189,10 @@ async function vistaCobranza() {
   filas.forEach((f) => { const k = f.cuarto + "|" + f.periodo; porCuartoMes[k] = (porCuartoMes[k] || 0) + 1; });
 
   let html = `<div class="kpis">
-    <div class="kpi"><small>Vencido</small><b>${dinero(totalVenc)}</b><small>${vencido.length} cuarto(s)</small></div>
-    <div class="kpi"><small>En gracia</small><b>${dinero(totalGracia)}</b><small>${filas.length - vencido.length} cuarto(s)</small></div>
+    <div class="kpi"><small>Vencidos</small><b>${esc(s.vencidos ?? 0)}</b><small>${dinero(s.monto_vencido)}</small></div>
+    <div class="kpi${Number(s.requieren_seguimiento) > 0 ? " kpi-alerta" : ""}"><small>Requieren seguimiento</small><b>${esc(s.requieren_seguimiento ?? 0)}</b><small>${dinero(s.monto_requiere_seguimiento)}</small></div>
+    <div class="kpi${Number(s.promesas_vencidas) > 0 ? " kpi-alerta" : ""}"><small>Promesas vencidas</small><b>${esc(s.promesas_vencidas ?? 0)}</b><small>${esc(s.promesas_vigentes ?? 0)} vigente(s)</small></div>
+    <div class="kpi"><small>Pendientes</small><b>${filas.length}</b><small>cargo(s) sin pago</small></div>
     <div class="kpi" style="grid-column: span 2"><small>Cobranza de ${mesAnio(primerDiaMesISO())}</small>
       <b>${pct == null ? "—" : pct + "%"}</b>
       ${r ? `<small>${r.cuartos_cobrados} de ${r.cuartos_facturados} cuartos · ${dinero(r.renta_cobrada)} de ${dinero(r.renta_facturada)}</small>` : '<small>Sin cargos este mes todavía</small>'}
@@ -198,30 +203,189 @@ async function vistaCobranza() {
     html += '<p class="vacio">🎉 No hay pagos pendientes.</p>';
   } else {
     html += '<div class="lista">' + filas.map((f) => {
-      const wa = enlaceWA(f);
       const vence = f.estado === "Vencido"
         ? `Próximo recargo en ${f.proximo_recargo_en_dias} día(s)`
         : `Le quedan ${f.proximo_recargo_en_dias} día(s) de gracia`;
       const relevo = porCuartoMes[f.cuarto + "|" + f.periodo] > 1;
-      return `<article class="tarjeta">
+      return `<article class="tarjeta${f.requiere_seguimiento ? " seguir" : ""}">
+        ${f.requiere_seguimiento ? '<span class="etq mal" style="margin-bottom:6px">⚠ Requiere seguimiento</span>' : ""}
         <div class="fila"><div><strong>${esc(f.cuarto)}</strong> · ${esc(f.inquilino)}<br>
           ${relevo ? `<span class="suave">Tel. ${esc(f.telefono || "—")} · Relevo: otro cargo del mismo mes</span><br>` : ""}
           <span class="suave">${mesAnio(f.periodo)} · ${f.dias} días</span></div>
           <div class="monto">${dinero(f.total_a_cobrar)}</div></div>
         <div class="fila"><span class="etq ${f.estado === "Vencido" ? "mal" : "aviso"}">${esc(f.estado)}</span>
           <span class="suave">${Number(f.recargo) > 0 ? "Recargo " + dinero(f.recargo) + " · " : ""}${vence}</span></div>
+        ${lineaSeguimiento(f)}
         <div class="acciones">
-          <button class="btn primario" data-pagar="${esc(f.pago_id)}">Registrar pago</button>
-          ${wa ? `<a class="btn wa" href="${wa}" target="_blank" rel="noopener">WhatsApp</a>` : '<span class="suave">Sin teléfono</span>'}
+          <button class="btn primario" data-pagar="${esc(f.pago_id)}" type="button">Registrar pago</button>
+          <button class="btn wa" data-wa="${esc(f.pago_id)}" type="button">WhatsApp</button>
+          <button class="btn" data-seg="${esc(f.pago_id)}" type="button">Seguimiento${Number(f.contactos) > 0 ? ` (${esc(f.contactos)})` : ""}</button>
         </div></article>`;
     }).join("") + "</div>";
   }
   $("#contenido").innerHTML = html;
-  $("#contenido").querySelectorAll("[data-pagar]").forEach((b) => b.addEventListener("click", () => {
-    // El cargo se busca por pago_id (no por cuarto+periodo: con relevo habría dos).
-    const f = filas.find((x) => String(x.pago_id) === b.dataset.pagar);
-    modalPago(f);
+  // El cargo se busca SIEMPRE por pago_id (no por cuarto+periodo: con relevo habría dos).
+  const cargo = (id) => filas.find((x) => String(x.pago_id) === id);
+  const cont = $("#contenido");
+  cont.querySelectorAll("[data-pagar]").forEach((b) => b.addEventListener("click", () => modalPago(cargo(b.dataset.pagar))));
+  cont.querySelectorAll("[data-wa]").forEach((b) => b.addEventListener("click", () => modalWhatsApp(cargo(b.dataset.wa))));
+  cont.querySelectorAll("[data-seg]").forEach((b) => b.addEventListener("click", () => detalleCargo(cargo(b.dataset.seg))));
+}
+
+// Renglón de seguimiento de un cargo: último contacto (medio y fecha), promesa y si ya venció.
+// Los valores vienen de v_seguimiento_cobranza; promesa_vencida la calcula la base.
+function lineaSeguimiento(f) {
+  const partes = [];
+  partes.push(f.ultimo_contacto
+    ? `Último contacto: ${esc(f.ultimo_medio)} · ${fechaCorta(f.ultimo_contacto)}`
+    : "Sin contactos");
+  if (f.promesa_fecha) partes.push(`Promesa: ${diaMes(f.promesa_fecha)}`);
+  return `<p class="suave" style="margin:6px 0 0">${partes.join(" · ")}
+    ${f.promesa_vencida ? ' <span class="etq mal">Promesa vencida</span>' : ""}</p>
+    ${f.ultima_nota ? `<p class="suave" style="margin:2px 0 0">📝 ${esc(f.ultima_nota)}</p>` : ""}`;
+}
+
+// ---------- 4b. Seguimiento de un cargo ----------
+// Historial: v_contactos_cobranza filtrado por pago_id (id, fecha_contacto, medio, nota, promesa_fecha,
+// creado_por, registrado_por, creado_en, cargo_pagado). Acciones: anotar contacto (rpc registrar_contacto),
+// WhatsApp (rpc fn_mensaje_cobranza) y borrar (rpc borrar_contacto).
+// Borrar: el propietario cualquiera; el administrador solo uno suyo de las últimas 24 horas. El botón se
+// oculta cuando no aplica, pero la regla la aplica la base.
+async function detalleCargo(f) {
+  const { data, error } = await db.from("v_contactos_cobranza").select("*").eq("pago_id", f.pago_id);
+  if (error) return falla(error);
+  const hist = data || [];
+  const esProp = estado.rol === "propietario";
+  const puedeBorrar = (c) => esProp || (estado.uid && c.creado_por === estado.uid && Date.now() - new Date(c.creado_en).getTime() < 24 * 3600 * 1000);
+  const m = $("#modal");
+  m.innerHTML = `<h2>${esc(f.cuarto)} · ${esc(f.inquilino)}</h2>
+    <p class="suave">${mesAnio(f.periodo)} · ${esc(f.estado)} · ${dinero(f.total_a_cobrar)}</p>
+    ${lineaSeguimiento(f)}
+    <div class="acciones">
+      <button class="btn primario" id="dc-anotar" type="button">＋ Anotar contacto</button>
+      <button class="btn wa" id="dc-wa" type="button">WhatsApp</button></div>
+    <h3 style="margin-top:14px">Historial</h3>
+    <div class="lista">${hist.map((c) => `
+      <div class="tarjeta">
+        <div class="fila"><div><b>${esc(c.medio)}</b> · ${fechaCorta(c.fecha_contacto)}
+          ${c.promesa_fecha ? `<br><span class="etq info">Promesa: ${diaMes(c.promesa_fecha)}</span>` : ""}
+          ${c.nota ? `<br>${esc(c.nota)}` : ""}
+          <br><span class="suave">Anotó ${esc(c.registrado_por || "—")}${c.creado_en ? " · " + fechaHora(c.creado_en) : ""}</span></div>
+          ${puedeBorrar(c) ? `<button class="btn texto" data-borrar="${esc(c.id)}" type="button" aria-label="Borrar contacto">Borrar</button>` : ""}</div>
+      </div>`).join("") || '<p class="vacio">Sin contactos anotados.</p>'}</div>
+    <div class="acciones"><button class="btn" id="dc-cerrar" type="button">Cerrar</button></div>`;
+  if (!m.open) m.showModal();
+  $("#dc-cerrar").onclick = () => m.close();
+  $("#dc-anotar").onclick = () => modalContacto(f);
+  $("#dc-wa").onclick = () => modalWhatsApp(f);
+  m.querySelectorAll("[data-borrar]").forEach((b) => b.addEventListener("click", async () => {
+    const c = hist.find((x) => String(x.id) === b.dataset.borrar);
+    if (!confirm(`¿Borrar el contacto por ${c.medio} del ${fechaCorta(c.fecha_contacto)}?`)) return;
+    b.disabled = true;
+    const { error: e2 } = await db.rpc("borrar_contacto", { p_id: c.id });
+    b.disabled = false;
+    if (e2) return falla(e2);
+    aviso("Contacto borrado");
+    await refrescarCargo(f);
   }));
+}
+
+// Tras anotar o borrar: vuelve a leer el cargo (último contacto, promesa) y redibuja el detalle y la lista.
+async function refrescarCargo(f) {
+  if (estado.tab === "cobranza") vistaCobranza().catch(falla);
+  const { data, error } = await db.from("v_seguimiento_cobranza").select("*").eq("pago_id", f.pago_id).maybeSingle();
+  if (error) return falla(error);
+  if (!data) { $("#modal").close(); return; } // ya no está pendiente
+  detalleCargo(data);
+}
+
+// Anotar contacto. Medio: WhatsApp, Llamada o Presencial. La base exige nota o promesa, valida las fechas
+// (contacto no futuro ni anterior al mes del cargo; promesa no antes del contacto ni a más de dias_max_promesa).
+function modalContacto(f, medio = "") {
+  const m = $("#modal");
+  const MEDIOS = ["WhatsApp", "Llamada", "Presencial"];
+  m.innerHTML = `<form method="dialog" id="form-ct">
+    <h2>Anotar contacto</h2>
+    <p class="suave">${esc(f.cuarto)} · ${esc(f.inquilino)} · ${mesAnio(f.periodo)}</p>
+    <div class="dos-col">
+      <label>Medio <select id="ct-medio" required>
+        ${medio ? "" : '<option value="">Elige…</option>'}
+        ${MEDIOS.map((x) => `<option ${x === medio ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+      <label>Fecha del contacto <input type="date" id="ct-fecha" value="${hoyISO()}" max="${hoyISO()}" required></label>
+    </div>
+    <label>Nota <textarea id="ct-nota" rows="3" maxlength="500" placeholder="Qué se habló"></textarea></label>
+    <label>Promesa de pago (opcional) <input type="date" id="ct-promesa" min="${hoyISO()}"></label>
+    <p class="suave" style="margin-top:4px">Escribe una nota o la fecha prometida. La promesa del último contacto es la que cuenta.</p>
+    <div class="acciones">
+      <button class="btn primario" id="ct-ok" type="submit">Guardar</button>
+      <button class="btn" type="button" id="ct-cancel">Cancelar</button></div>
+  </form>`;
+  if (!m.open) m.showModal();
+  $("#ct-cancel").onclick = () => detalleCargo(f);
+  $("#form-ct").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const ok = $("#ct-ok");
+    ok.disabled = true;
+    const { error } = await db.rpc("registrar_contacto", {
+      p_pago_id: f.pago_id,
+      p_medio: $("#ct-medio").value,
+      p_nota: $("#ct-nota").value.trim() || null,
+      p_promesa: $("#ct-promesa").value || null,
+      p_fecha: $("#ct-fecha").value || null,
+    });
+    ok.disabled = false;
+    if (error) return falla(error);
+    aviso("Contacto anotado");
+    await refrescarCargo(f);
+  };
+}
+
+// WhatsApp de cobranza. El texto lo arma la base (rpc fn_mensaje_cobranza con p_pago_id y p_tipo); la primera
+// vez sin tipo para que la base elija (promesa vencida → promesa; vencido → vencido; en gracia → recordatorio).
+// El usuario puede cambiar el tipo y editar el texto. Se abre wa.me con telefono_wa (con código de país);
+// si viene null falta un teléfono válido y solo se ofrece copiar el mensaje. La app nunca envía nada sola.
+async function modalWhatsApp(f) {
+  const m = $("#modal");
+  const pedir = async (tipo) => {
+    const { data, error } = await db.rpc("fn_mensaje_cobranza", tipo ? { p_pago_id: f.pago_id, p_tipo: tipo } : { p_pago_id: f.pago_id });
+    if (error) { falla(error); return null; }
+    return data;
+  };
+  const r = await pedir(null);
+  if (!r) return;
+  const TIPOS = [["recordatorio", "Recordatorio"], ["vencido", "Vencido"], ["promesa", "Promesa vencida"]];
+  m.innerHTML = `<h2>WhatsApp</h2>
+    <p class="suave">${esc(f.cuarto)} · ${esc(f.inquilino)} · ${mesAnio(f.periodo)}${r.telefono ? " · Tel. " + esc(r.telefono) : ""}</p>
+    <label>Tipo de mensaje <select id="wa-tipo">${TIPOS.map(([v, t]) => `<option value="${v}" ${v === r.tipo ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+    <label>Mensaje (puedes editarlo) <textarea id="wa-msg" rows="7"></textarea></label>
+    ${r.telefono_wa ? "" : `<p style="margin-top:8px"><span class="etq mal">Sin teléfono válido</span> Este inquilino no tiene un teléfono de 10 dígitos. Copia el mensaje y envíalo por otro medio, o corrige el teléfono en Más › Inquilinos.</p>`}
+    <div class="acciones">
+      ${r.telefono_wa ? '<button class="btn wa" id="wa-abrir" type="button">Abrir WhatsApp</button>' : ""}
+      <button class="btn" id="wa-copiar" type="button">Copiar mensaje</button>
+      <button class="btn" id="wa-cancel" type="button">Cerrar</button></div>
+    <div id="wa-despues" hidden class="tarjeta" style="margin-top:10px">
+      <p style="margin:0">¿Enviaste el mensaje? Anótalo para el seguimiento.</p>
+      <div class="acciones"><button class="btn primario" id="wa-anotar" type="button">＋ Anotar contacto (WhatsApp)</button></div></div>`;
+  $("#wa-msg").value = r.mensaje || ""; // con .value: el texto no pasa por HTML
+  if (!m.open) m.showModal();
+  $("#wa-cancel").onclick = () => m.close();
+  $("#wa-tipo").onchange = async (e) => {
+    const nuevo = await pedir(e.target.value);
+    if (nuevo) $("#wa-msg").value = nuevo.mensaje || "";
+  };
+  const despues = () => { $("#wa-despues").hidden = false; };
+  $("#wa-copiar").onclick = async () => {
+    try { await navigator.clipboard.writeText($("#wa-msg").value); aviso("Mensaje copiado"); }
+    catch { $("#wa-msg").select(); aviso("Selecciona el texto y cópialo a mano", true); }
+    despues();
+  };
+  const abrir = $("#wa-abrir");
+  if (abrir) abrir.onclick = () => {
+    window.open(`https://wa.me/${encodeURIComponent(r.telefono_wa)}?text=${encodeURIComponent($("#wa-msg").value)}`, "_blank", "noopener");
+    despues();
+  };
+  // Al volver de WhatsApp se ofrece anotar el contacto con el medio ya puesto.
+  $("#wa-anotar").onclick = () => modalContacto(f, "WhatsApp");
 }
 
 // ---------- 5. Registrar pago ----------

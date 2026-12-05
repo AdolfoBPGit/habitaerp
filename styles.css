@@ -63,7 +63,8 @@ h1, h2, h3 { margin: 0; }
 .btn[disabled] { opacity: .5; cursor: default; }
 
 label { display: block; font-size: .85rem; color: var(--suave); margin-top: 12px; }
-input, select { width: 100%; margin-top: 4px; padding: 10px; font-size: 1rem; border-radius: 10px;
+textarea { font: inherit; resize: vertical; }
+input, select, textarea { width: 100%; margin-top: 4px; padding: 10px; font-size: 1rem; border-radius: 10px;
   border: 1px solid var(--borde); background: var(--bg); color: var(--txt); min-height: 44px; }
 .filtros { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .filtros label { margin-top: 0; }
@@ -115,6 +116,10 @@ tr.alerta td { color: var(--rojo); background: var(--rojo-claro); font-weight: 6
 .pp-mes.mal { background: var(--rojo-claro); color: var(--rojo); }
 .pp-mes.aviso { background: var(--ambar-claro); color: var(--ambar); }
 .pp-mes.info { background: var(--azul-claro); color: var(--azul); }
+/* Cobranza: cargo que requiere seguimiento (lo decide la base) y KPI con algo pendiente */
+.tarjeta.seguir { border-color: var(--rojo); border-left-width: 4px; }
+.kpi.kpi-alerta { border-color: var(--rojo); }
+.kpi.kpi-alerta b { color: var(--rojo); }
 tr.cambio td { color: var(--ambar); background: var(--ambar-claro); font-weight: 600; }
 
 .login { min-height: 100dvh; display: grid; place-items: center; padding: 16px; }
