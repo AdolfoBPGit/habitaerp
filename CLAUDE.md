@@ -69,7 +69,7 @@ Reglas (las hace cumplir la base; la app solo avisa antes y muestra el mensaje d
 - El umbral de alerta de consumo es el parámetro `alerta_consumo_pct` (**30 %**); la app usa la columna `alerta` de `v_gastos`, no recalcula.
 
 ### Medidores y consumo
-`from("v_consumo_medidor")` → `mes, categoria ('Luz','Agua','Internet'), medidor ('General' para agua e internet), monto, consumo, costo_unitario, cuartos_atendidos (solo luz), promedio_previo, variacion`. Marcar como alerta cuando `variacion > 0.30` (o usar `alerta` de `v_gastos`). No hay captura de lecturas de medidor: solo el recibo con su consumo.
+`from("v_consumo_medidor")` → `mes, categoria ('Luz','Agua','Internet'), medidor ('General' para agua e internet), monto, consumo, costo_unitario, cuartos_atendidos (solo luz), promedio_previo, variacion, alerta, umbral_alerta` (las dos últimas desde `07_alerta_consumo.sql`). `promedio_previo` y `variacion` se calculan **solo sobre el monto en pesos**. Marcar en rojo cuando `alerta` sea true; **no** comparar contra un porcentaje fijo en JS: el umbral es el parámetro `alerta_consumo_pct` y llega en `umbral_alerta`. No hay captura de lecturas de medidor: solo el recibo con su consumo.
 
 ### Cierre y reapertura de mes (solo propietario)
 - `from("v_estado_meses")` → `periodo, cargos, pagados, pendientes, pagos_sin_cerrar, cerrado, cerrado_en, recomendado_cerrar`.

@@ -15,7 +15,7 @@
      1. Conexión y estado      4. Cobranza del día
      2. Utilidades             5. Registrar pago
      3. Sesión y navegación    6. Pagos · Cuartos · Revisión
-                               7. Menú "Más" · Gastos (Fase 2)
+                               7. Menú "Más" · Gastos · Consumo (Fase 2)
    ===================================================================== */
 
 // ---------- 1. Conexión y estado ----------
@@ -34,6 +34,8 @@ const estado = { rol: null, tab: "cobranza", metodos: [], filtroPagos: { periodo
 // Gastos (solo propietario): filtro por mes cubierto y categoría, y catálogos que se cargan una sola vez.
 estado.filtroGastos = { mes: null, categoria: "" };
 estado.catGastos = null; // { categorias: [{nombre, tipo}], medidores: [{codigo, edificio}], cuartos: [codigo] }
+// Consumo (solo propietario): categoría elegida en el selector.
+estado.filtroConsumo = { categoria: "Luz" };
 
 // ---------- 2. Utilidades ----------
 // esc(): convierte caracteres especiales a texto seguro. SE USA EN TODO dato que viene de la base
@@ -143,7 +145,7 @@ function irA(tab) {
   const PRINCIPALES = ["cobranza", "pagos", "cuartos", "revision"];
   const marcada = PRINCIPALES.includes(tab) ? tab : "mas";
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("activa", b.dataset.tab === marcada));
-  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos };
+  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo };
   $("#contenido").innerHTML = '<p class="vacio">Cargando…</p>';
   vistas[tab]().catch(falla);
 }
@@ -406,6 +408,7 @@ async function vistaRevision() {
 // (la base lo impide de todos modos por RLS).
 const MODULOS = [
   { tab: "gastos", ico: "🧾", titulo: "Gastos", desc: "Recibos de luz, agua, internet y otros gastos", soloPropietario: true },
+  { tab: "consumo", ico: "⚡", titulo: "Consumo", desc: "Luz por medidor, agua e internet: costo y variación", soloPropietario: true },
 ];
 async function vistaMas() {
   const visibles = MODULOS.filter((m) => !m.soloPropietario || estado.rol === "propietario");
@@ -621,6 +624,75 @@ async function modalGasto(g) {
     aviso("Gasto borrado");
     irA("gastos");
   };
+}
+
+// ---------- 7c. Consumo por medidor (solo propietario) ----------
+// Fuente: vista v_consumo_medidor (una fila por mes, categoría y medidor). Todo lo calcula la base a partir
+// de los recibos capturados en Gastos: monto y consumo del mes (un recibo de varios meses ya viene repartido),
+// costo_unitario = monto / consumo, cuartos_atendidos (solo luz) y la comparación contra el promedio de los
+// meses anteriores (promedio_previo y variacion se calculan SOLO sobre el MONTO en pesos).
+// La alerta (fila en rojo) la decide la base: columna `alerta` = variacion > parámetro alerta_consumo_pct,
+// y `umbral_alerta` trae ese porcentaje para mostrarlo (07_alerta_consumo.sql). La app no tiene el % fijo.
+// No hay captura de lecturas: la captura sigue siendo el recibo en Gastos.
+// Agua e Internet vienen con medidor 'General'.
+const MXN2 = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+async function vistaConsumo() {
+  if (estado.rol !== "propietario") {
+    $("#contenido").innerHTML = '<p class="vacio">El consumo solo lo ve el propietario.</p>';
+    return;
+  }
+  const cat = estado.filtroConsumo.categoria;
+  const { data, error } = await db.from("v_consumo_medidor").select("*").eq("categoria", cat)
+    .order("medidor").order("mes", { ascending: false });
+  if (error) throw error;
+  const filas = data || [];
+  const u = unidadConsumo(cat); // kWh (luz), m³ (agua); internet no tiene consumo
+  const num = (n, dec = 1) => Number(n).toLocaleString("es-MX", { maximumFractionDigits: dec });
+  // Umbral vigente del parámetro (igual en todas las filas); null si la vista aún no trae la columna.
+  const umbral = filas.find((f) => f.umbral_alerta != null)?.umbral_alerta;
+
+  // Una tabla por medidor (luz) o una sola tabla 'General' (agua e internet).
+  const grupos = [];
+  filas.forEach((f) => {
+    let gr = grupos.find((x) => x.medidor === f.medidor);
+    if (!gr) grupos.push((gr = { medidor: f.medidor, cuartos: f.cuartos_atendidos, filas: [] }));
+    gr.filas.push(f);
+  });
+
+  const tabla = (gr) => `
+    <div class="tabla-scroll"><table>
+      <thead><tr><th>Mes</th><th class="num">Monto</th>
+        ${u ? `<th class="num">Consumo (${u})</th><th class="num">$/${u}</th>` : ""}
+        <th class="num">Prom. previo</th><th class="num">Var.</th></tr></thead>
+      <tbody>${gr.filas.map((f) => {
+        const v = f.variacion != null ? Number(f.variacion) : null;
+        const alerta = f.alerta === true; // decidido por la base
+        return `<tr class="${alerta ? "alerta" : ""}">
+          <td>${mesAnio(f.mes)}</td>
+          <td class="num">${dinero(f.monto)}</td>
+          ${u ? `<td class="num">${f.consumo != null ? num(f.consumo) : "—"}</td>
+                 <td class="num">${f.costo_unitario != null ? MXN2.format(Number(f.costo_unitario)) : "—"}</td>` : ""}
+          <td class="num">${f.promedio_previo != null ? dinero(f.promedio_previo) : "—"}</td>
+          <td class="num">${v == null ? "—" : (alerta ? "⚠ " : "") + (v > 0 ? "+" : "") + Math.round(v * 100) + "%"}</td></tr>`;
+      }).join("")}</tbody></table></div>`;
+
+  $("#contenido").innerHTML = `
+    <div class="filtros">
+      <label>Categoría <select id="fc-cat">
+        ${["Luz", "Agua", "Internet"].map((c) => `<option ${c === cat ? "selected" : ""}>${c}</option>`).join("")}</select></label>
+    </div>
+    <p class="suave" style="margin-top:10px">Sale de los recibos capturados en Gastos. La variación compara en pesos el monto del mes contra el promedio de los meses anteriores.${umbral != null ? ` En rojo: más de ${Math.round(Number(umbral) * 100)}% arriba del promedio.` : ""}</p>
+    ${grupos.length ? grupos.map((gr) => `
+      <article class="tarjeta" style="margin-top:12px">
+        <h3>${cat === "Luz" ? "Medidor " + esc(gr.medidor) : esc(cat) + " · " + esc(gr.medidor)}</h3>
+        ${cat === "Luz" && gr.cuartos != null ? `<p class="suave">Atiende ${esc(gr.cuartos)} cuarto(s)</p>` : ""}
+        ${tabla(gr)}
+      </article>`).join("") : `<p class="vacio">Sin recibos de ${esc(cat)} capturados.</p>`}
+    <div class="acciones"><button class="btn" id="fc-gastos" type="button">🧾 Capturar recibo en Gastos</button></div>`;
+
+  $("#fc-cat").onchange = (e) => { estado.filtroConsumo.categoria = e.target.value; irA("consumo"); };
+  $("#fc-gastos").onclick = () => irA("gastos");
 }
 
 iniciar();
