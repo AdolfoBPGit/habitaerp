@@ -746,7 +746,9 @@ async function vistaConsumo() {
 // Fuentes:
 //  · v_estado_meses: un renglón por mes con cargos, pagados, pendientes, pagos_sin_cerrar, cerrado, cerrado_en
 //    y recomendado_cerrar (mes ya terminado con pagos cobrados sin congelar). La base decide la recomendación.
-//  · v_cierres: la "foto financiera" guardada al cerrar (renta facturada/cobrada, recargos, gastos, utilidad).
+//  · v_cierres: la "foto financiera" guardada al cerrar (renta facturada/cobrada, recargos, retenciones de
+//    depósito, gastos, inversiones y utilidad). Desde 07_fase3.sql la utilidad es
+//    renta cobrada + recargos + retenciones de depósito − gastos operativos (la calcula la base).
 //  · v_metricas_mensuales: los mismos números HOY, para comparar contra la foto y detectar cambios posteriores.
 // Acciones: rpc cerrar_mes(p_periodo) y reabrir_mes(p_periodo), siempre con confirmación. El cierre es manual.
 // Reglas (las hace cumplir la base): cerrar congela los pagos cobrados; los cargos pendientes se pueden seguir
@@ -763,7 +765,7 @@ function fechaHora(ts) {
 // Conceptos de la foto financiera: [columna, etiqueta]. Mismos nombres en v_cierres y v_metricas_mensuales.
 const CONCEPTOS_FOTO = [
   ["renta_facturada", "Renta facturada"], ["renta_cobrada", "Renta cobrada"], ["recargos_cobrados", "Recargos cobrados"],
-  ["gastos_operativos", "Gastos operativos"], ["inversiones", "Inversiones"], ["utilidad_operativa", "Utilidad operativa"],
+  ["retenciones_deposito", "Retenciones de depósito"], ["gastos_operativos", "Gastos operativos"], ["inversiones", "Inversiones"], ["utilidad_operativa", "Utilidad operativa"],
 ];
 // v_cierres trae una fila por cada mes cerrado; las columnas de dinero vienen vacías si el cierre no tiene foto
 // (cierres hechos antes de que existiera la foto financiera).
@@ -1335,7 +1337,8 @@ function modalEditarEstancia(e) {
 // ---------- 7g. Gráficas y métricas ----------
 // Fuentes (la lógica ya viene calculada por la base; aquí solo se dibuja):
 //  · v_metricas_mensuales: ocupación, renta facturada/cobrada, recargos, % cobranza, vencido y (solo propietario)
-//    gastos operativos, inversiones y utilidad_operativa = renta cobrada + recargos − gastos operativos.
+//    gastos operativos, inversiones, retenciones_deposito y
+//    utilidad_operativa = renta cobrada + recargos + retenciones de depósito − gastos operativos.
 //  · v_consumo_medidor (categoria = 'Luz'): monto y costo por kWh de cada medidor. Solo propietario.
 //  · v_gasto_por_categoria: monto por mes y categoría. Solo propietario.
 // Se muestran los últimos 12 meses. El administrador solo ve Ocupación y Cobranza (las otras tres se ocultan).
@@ -1538,14 +1541,15 @@ async function vistaGraficas() {
   // 1. Ingresos contra gastos y utilidad (solo propietario).
   if (esProp) gs.push({
     titulo: "Ingresos, gastos y utilidad",
-    subtitulo: "Columna izquierda: lo cobrado (renta + recargos). Derecha: gastos operativos. Las inversiones no restan.",
+    subtitulo: "Columna izquierda: ingresos (renta + recargos + lo retenido de depósitos). Derecha: gastos operativos. Las inversiones no restan.",
     meses, valor: (i, k) => met[i][k], fmtEje: pesosCorto, fmtValor: (v) => dinero(v), etiqueta: "utilidad_operativa",
     fmtEtiqueta: (v) => `Utilidad ${pesosCorto(v)}`,
     series: [
       { key: "utilidad_operativa", nombre: "Utilidad operativa", color: S(1), tipo: "linea" },
       { key: "renta_cobrada", nombre: "Renta cobrada", color: S(2), tipo: "barra", grupo: "ingresos" },
       { key: "recargos_cobrados", nombre: "Recargos cobrados", color: S(3), tipo: "barra", grupo: "ingresos" },
-      { key: "gastos_operativos", nombre: "Gastos operativos", color: S(4), tipo: "barra", grupo: "gastos" },
+      { key: "retenciones_deposito", nombre: "Retenciones de depósito", color: S(4), tipo: "barra", grupo: "ingresos" },
+      { key: "gastos_operativos", nombre: "Gastos operativos", color: S(5), tipo: "barra", grupo: "gastos" },
     ],
   });
 

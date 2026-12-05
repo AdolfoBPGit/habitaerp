@@ -313,6 +313,32 @@ Registro de cada respaldo exportado (para el recordatorio mensual). Solo el prop
 | `fecha` | timestamptz | Sí | `now()` | Cuándo se exportó el respaldo. |
 | `usuario` | uuid | No | — | Usuario que lo exportó; NULL si fue desde el SQL Editor. |
 
+## Tablas nuevas de reglas (Gastos, Cierre, Pronto Pago)
+### `pronto_pago_aprobados`
+Descuentos de Pronto Pago confirmados por el propietario. Los lee propietario y administrador; solo se escribe con `aprobar_pronto_pago()` y `retirar_pronto_pago()`.
+
+| Columna | Tipo | Obligatoria | Descripción |
+|---|---|---|---|
+| `anio` | integer | Sí | Año del mes de descuento (el enero que recibe el descuento). Llave junto con `estancia_id`. |
+| `estancia_id` | bigint | Sí | Estancia (inquilino en su cuarto) que recibe el descuento. |
+| `cuarto` | text | Sí | Cuarto de la estancia. |
+| `monto` | numeric(12,2) | Sí | Monto del descuento al momento de aprobar (mayor a 0). |
+| `aprobado_por` | uuid | No | Usuario que confirmó la lista. |
+| `aprobado_en` | timestamptz | Sí | Cuándo se confirmó. |
+
+### `cierres_mes_fin`
+Foto financiera de cada mes cerrado. Solo la ve el propietario. Se regenera al volver a cerrar y se borra al reabrir el mes (llave foránea con borrado en cascada hacia `cierres_mes`).
+
+| Columna | Tipo | Descripción |
+|---|---|---|
+| `periodo` | date | Mes cerrado (día 1). |
+| `renta_facturada` | numeric(12,2) | Renta facturada del mes al cerrar (menos descuentos). |
+| `renta_cobrada` | numeric(12,2) | Renta cobrada al cerrar. |
+| `recargos_cobrados` | numeric(12,2) | Recargos cobrados al cerrar. |
+| `gastos_operativos` | numeric(12,2) | Gastos operativos del mes (un recibo de varios meses cuenta su parte). |
+| `inversiones` | numeric(12,2) | Inversiones del mes (no restan). |
+| `utilidad_operativa` | numeric(12,2) | Renta cobrada + recargos cobrados − gastos operativos. |
+
 ## Funciones nuevas
 | Objeto | Quién puede | Qué hace |
 |---|---|---|
@@ -322,9 +348,14 @@ Registro de cada respaldo exportado (para el recordatorio mensual). Solo el prop
 | `fn_prorrateo_ingreso(total, inicio)` | (interna / vista previa) | Monto del primer mes: días restantes del mes (contando el de llegada) entre los días del mes, redondeado al peso. Llega el día 1 = renta completa. |
 | `cambiar_renta(cuarto, desde, renta_base, refrigerador, internet_adicional, motivo)` | Solo propietario | Cierra la vigencia actual y abre otra desde el mes indicado; actualiza los cargos pendientes desde ese mes. Rechaza si ya hay pagos desde ese mes. |
 | `fn_gasto_duplicado(categoría, medidor, periodo_inicio)` | Propietario, administrador | Id de un gasto con la misma categoría, medidor y mes (aviso de posible duplicado) o NULL. |
-| `fn_pronto_pago_resumen(año)` | Propietario, administrador | Cuartos por estado de Pronto Pago, descuento confirmado y potencial. |
-| `exportar_respaldo()` | Solo propietario (o SQL Editor) | Ahora también registra el respaldo en `respaldos_log`. |
-| `ultimo_respaldo()` | Propietario | Fecha y días desde el último respaldo. |
+| `fn_pronto_pago_resumen(año)` | Propietario, administrador | Cuartos por estado de Pronto Pago, descuento calculado y potencial, más cuántos descuentos están aprobados y su monto. |
+| `fn_pronto_pago_panel(año)` | Propietario, administrador | Una fila por cuarto con su estado de Pronto Pago y si el propietario ya lo aprobó. |
+| `aprobar_pronto_pago(año)` | Solo propietario | Aprueba a todos los Elegibles del año. Devuelve resumen y los cuartos que pagaron enero antes de la aprobación (sin descuento). |
+| `retirar_pronto_pago(año, cuarto)` | Solo propietario | Quita el descuento aprobado de un cuarto si su cargo de enero no se ha cobrado con descuento. |
+| `fn_descuento(cuarto, periodo, estancia)` | (interna) | Descuento de un cargo: solo existe si fue aprobado para esa estancia y el cargo es del mes de descuento. Reemplaza al cálculo automático. |
+| `cerrar_mes(periodo)` | Solo propietario | Además de bloquear los pagos cobrados, guarda la foto financiera en `cierres_mes_fin`. |
+| `exportar_respaldo()` | Solo propietario (o SQL Editor) | Ahora también registra el respaldo en `respaldos_log` e incluye `cierres_mes_fin` y `pronto_pago_aprobados`. |
+| `ultimo_respaldo()` | Propietario | Fecha, días desde el último respaldo y `recordar` (true si nunca o si pasaron los días del parámetro `dias_recordatorio_respaldo`, 30). |
 
 ## Vistas nuevas
 | Vista | Qué muestra |
@@ -332,8 +363,17 @@ Registro de cada respaldo exportado (para el recordatorio mensual). Solo el prop
 | `v_estancias` | Historial de estancias: cuarto, inquilino, ingreso, salida, depósito, estado y meses de estancia. |
 | `v_gastos` | Lista de gastos con tipo, meses que cubre, monto mensual y alerta de consumo. Solo propietario. |
 | `v_consumo_medidor` | Monto y consumo por mes, categoría (Luz, Agua, Internet) y medidor, con variación contra el promedio previo. |
+| `v_cierres` | Cierres de mes con su foto financiera (el dinero solo lo ve el propietario). |
+| `v_gasto_por_categoria` | Monto mensual por mes y categoría de gasto, para la gráfica de gasto por categoría. Solo propietario. |
 | `v_estado_meses` | Por mes: cargos, pagados, pendientes, si está cerrado y si se recomienda cerrarlo. |
 | `v_metricas_mensuales` | Por mes: ocupación, renta facturada y cobrada, recargos, % cobranza, gastos y utilidad operativa (gastos y utilidad solo propietario). |
+
+## Reglas automáticas nuevas (triggers)
+- **Gastos** (`gastos_guard`): no se crea, edita ni borra un gasto que cubra un mes cerrado; Luz (por medidor), Agua e Internet no se duplican (misma categoría, medidor y mes de inicio). Otras categorías pueden repetirse y los traslapes de meses no se bloquean.
+- **Categorías** (`categorias_guard`): Luz, Agua e Internet no se renombran ni se borran; no se renombra ni cambia de tipo una categoría con gastos en meses cerrados. `gastos.categoria` ahora sigue los renombres (ON UPDATE CASCADE).
+- **Pagos** (`pagos_guard`): además, no se crean cargos en un mes cerrado, y el descuento se toma por estancia y solo si fue aprobado.
+- **Bitácora:** ahora también registra categorías de gasto, cierres y reaperturas de mes y aprobaciones de Pronto Pago.
+- **Parámetros nuevos:** `alerta_consumo_pct` pasa a 0.30 (fila nueva con fecha 2026-12-01); `dias_recordatorio_respaldo` = 30.
 
 ## Comportamiento nuevo en tablas existentes
 - `pagos.estancia_id` (bigint, nuevo): estancia (inquilino) a la que pertenece el cargo. La unicidad pasa de (cuarto, periodo) a **(cuarto, periodo, estancia)**, así un cuarto puede tener dos cargos en un mismo mes cuando hay relevo de inquilinos. Se llena solo a partir de la vigencia.
@@ -344,3 +384,48 @@ Registro de cada respaldo exportado (para el recordatorio mensual). Solo el prop
 - `v_pagos`: nueva columna `estancia_id`.
 - `pagos.ajuste` (texto, nuevo): NULL = cargo normal; con texto = importe ajustado a propósito (`Prorrateo de ingreso`, `Ajuste por salida`). Los cargos ajustados no se marcan como error en Revisión. `v_pagos` expone esta columna.
 - `inquilinos.telefono`: se valida y normaliza a 10 dígitos al capturarlo o cambiarlo.
+
+
+---
+
+# Fase 3 · Objetos agregados por `07_fase3.sql`
+
+## Tabla nueva: `depositos`
+Depósito en garantía por **persona** (se mueve con el inquilino si cambia de cuarto). La leen propietario y administrador; solo se escribe con `registrar_deposito()`, `liquidar_deposito()` y `reabrir_deposito()` (y, por compatibilidad, al capturar `estancias.deposito`). Los depósitos ya capturados en las estancias se copiaron al instalar.
+
+| Columna | Tipo | Obligatoria | Descripción |
+|---|---|---|---|
+| `id` | bigint | Sí | Identificador del depósito. |
+| `inquilino_id` | bigint | Sí | Persona dueña del depósito. Única: un depósito por persona. |
+| `monto_recibido` | numeric(12,2) | Sí | Monto recibido al ingresar (varía por inquilino). |
+| `fecha_recibido` | date | No | Fecha en que se recibió (por omisión, la de ingreso). |
+| `estado` | text | Sí | `Retenido` (en guarda) · `Devuelto` (se devolvió todo o parte) · `Aplicado` (se quedó completo por deducciones). |
+| `fecha_liquidacion` | date | No | Fecha de la liquidación; vacía mientras esté Retenido. |
+| `devuelto` | numeric(12,2) | Sí | Monto devuelto (0 por omisión). |
+| `retenido` | numeric(12,2) | Sí | Monto retenido; cuenta como ingreso del mes de la liquidación (0 por omisión). |
+| `metodo_devolucion` | text | No | Método de pago de la devolución (obligatorio si se devolvió algo). |
+| `concepto_retencion` | text | No | Motivo de la retención (obligatorio si se retuvo algo). |
+| `notas` | text | No | Notas libres. |
+| `creado_en` | timestamptz | Sí | Fecha de alta. |
+
+Reglas de la tabla: `devuelto + retenido = monto_recibido` al liquidar; `Aplicado` = nada devuelto; no se liquida con retención en un mes cerrado.
+
+## Funciones nuevas
+| Objeto | Quién puede | Qué hace |
+|---|---|---|
+| `cambiar_cuarto(origen, destino, fecha, monto_ultimo_mes, renta_base, refrigerador, internet_adicional, monto_primer_mes, notas)` | Propietario, administrador | Mueve al inquilino de cuarto: salida del cuarto actual (monto del último mes capturado), estancia nueva de la misma persona con su vigencia y primer cargo prorrateado sin recargo. Conserva depósito, antigüedad, Pronto Pago y descuento aprobado. Todo o nada. |
+| `registrar_deposito(inquilino_id, monto, fecha)` | Propietario, administrador | Registra o corrige el depósito recibido mientras esté Retenido. |
+| `liquidar_deposito(inquilino_id, fecha, devuelto, retenido, método, concepto, notas)` | Solo propietario | Liquida el depósito de quien ya salió. Devuelto + retenido = recibido. |
+| `reabrir_deposito(inquilino_id)` | Solo propietario | Deshace una liquidación. |
+| `fn_pronto_pago(año)` | Propietario, administrador | Ahora cuenta **por persona**: antigüedad desde su primer ingreso y pagos de todos sus cuartos. |
+| `cerrar_mes(periodo)` | Solo propietario | La foto financiera incluye las retenciones de depósito. |
+
+## Vistas nuevas y cambios
+| Vista | Qué muestra |
+|---|---|
+| `v_depositos` | Depósito de cada inquilino con su último cuarto, estado y `pendiente_liquidar` (ya salió y sigue Retenido). |
+| `v_metricas_mensuales` | Nueva columna `retenciones_deposito` (solo propietario). `utilidad_operativa = renta cobrada + recargos cobrados + retenciones de depósito − gastos operativos`. |
+| `v_cierres` / `cierres_mes_fin` | Nueva columna `retenciones_deposito`. |
+| `exportar_respaldo()` | Incluye la tabla `depositos`. |
+
+Orden de ejecución: `01`, `02`, `03`, (`04`), `06`, `07`. Si vuelves a ejecutar `06`, ejecuta `07` otra vez después.

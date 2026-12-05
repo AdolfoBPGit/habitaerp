@@ -73,7 +73,7 @@ Reglas (las hace cumplir la base; la app solo avisa antes y muestra el mensaje d
 
 ### Cierre y reapertura de mes (solo propietario)
 - `from("v_estado_meses")` → `periodo, cargos, pagados, pendientes, pagos_sin_cerrar, cerrado, cerrado_en, recomendado_cerrar`.
-- `from("v_cierres")` → `periodo, cerrado_en, cerrado_por, pagos_cerrados, pagos_pendientes, renta_facturada, renta_cobrada, recargos_cobrados, gastos_operativos, inversiones, utilidad_operativa` (la "foto financiera" del cierre; solo el propietario ve el dinero).
+- `from("v_cierres")` → `periodo, cerrado_en, cerrado_por, pagos_cerrados, pagos_pendientes, renta_facturada, renta_cobrada, recargos_cobrados, gastos_operativos, inversiones, utilidad_operativa, retenciones_deposito` (la "foto financiera" del cierre; solo el propietario ve el dinero).
 - `rpc("cerrar_mes", {p_periodo})` y `rpc("reabrir_mes", {p_periodo})`. Siempre con confirmación. **El cierre es manual:** mostrar un recordatorio cuando haya meses terminados con `recomendado_cerrar` true; no ofrecer cerrar el mes en curso sin advertir que aún no termina. Reabrir debe advertir que es para corregir y volver a cerrar; al reabrir se borra la foto y al cerrar de nuevo se regenera.
 - En un mes cerrado: no se crean cargos nuevos, no se editan ni borran los pagos ya cobrados, no se crean/editan/borran gastos que cubran ese mes. **Un cargo pendiente de un mes cerrado sí se puede cobrar** (registrar_pago); después `recomendado_cerrar` vuelve a ser true y el propietario vuelve a cerrar.
 - Comparar en pantalla la foto contra los números actuales ayuda a detectar cambios posteriores al cierre.
@@ -87,23 +87,48 @@ El descuento **ya no se aplica solo**: solo lo reciben los inquilinos aprobados 
 - **Confirmar:** `rpc("aprobar_pronto_pago", {p_anio})` (solo propietario) aprueba a todos los `Elegible`. Devuelve `{anio, nuevos, total_aprobados, monto_total, ya_pagados}`. Si `ya_pagados` no está vacío, mostrar esos cuartos: pagaron enero **antes** de aprobarse y ese pago ya salió sin descuento (compensar a mano). Pedir confirmación antes de aprobar.
 - **Retirar:** `rpc("retirar_pronto_pago", {p_anio, p_cuarto})` (solo propietario). Falla si el cargo de enero ya se cobró con descuento. Aviso para el usuario: si se vuelve a confirmar la lista, los Elegibles retirados regresan.
 - El descuento aprobado aparece en `v_pagos.descuento_actual` / `total_actual` del cargo de enero (cobranza lo muestra) y queda fijo al registrar el pago. Tabla de lectura: `pronto_pago_aprobados` (`anio, estancia_id, cuarto, monto, aprobado_por, aprobado_en`; la leen propietario y administrador; solo se escribe con las dos funciones).
-- **Regla decidida:** un cambio de cuarto **NO reinicia la antigüedad** del inquilino y sus pagos siguen contando para el Pronto Pago. El cambio de cuarto se construye en la Fase 3 (diseño en la base: la misma persona con dos estancias, y Pronto Pago contando antigüedad y pagos por persona). Mientras no exista, **no lo simules en la app con salida + alta** (eso reiniciaría la antigüedad); avisa al propietario.
+- **Regla:** un cambio de cuarto **NO reinicia la antigüedad** y los pagos de la persona en todos sus cuartos cuentan para el Pronto Pago. La base ya lo cumple (`fn_pronto_pago` cuenta por persona). En el mes del cambio cuenta el cargo del cuarto que tenía al empezar el mes; el prorrateo del cuarto nuevo no cuenta. Un descuento ya aprobado sigue a la persona al cuarto nuevo. Para cambiar de cuarto usa **solo** `cambiar_cuarto` (ver abajo); nunca simules el cambio con salida + alta.
+
+### Cambio de cuarto (propietario y administrador · Fase 3)
+`rpc("cambiar_cuarto", {p_cuarto_origen, p_cuarto_destino, p_fecha_cambio, p_monto_ultimo_mes, p_renta_base, p_refrigerador, p_internet_adicional, p_monto_primer_mes, p_notas})` → `{inquilino_id, estancia_origen, estancia_destino, vigencia_id, primer_mes, cargo_id, monto_primer_cargo, ultimo_mes_cobrado_origen, ultimo_mes_ya_pagado, cargos_eliminados}`.
+- Obligatorios: `p_cuarto_origen`, `p_cuarto_destino` (debe estar libre y activo), `p_fecha_cambio`, `p_monto_ultimo_mes` (**siempre se pide**: lo que se cobra del último mes en el cuarto que deja, como en una salida; `0` = ese mes no se cobra) y `p_renta_base` del cuarto nuevo. Opcionales: `p_refrigerador`, `p_internet_adicional` (0 por omisión), `p_monto_primer_mes`, `p_notas`.
+- Formulario: el cuarto nuevo trae **su propia renta, refrigerador e internet** (no se copian del anterior). Vista previa "Primer cargo en el cuarto nuevo: $X" con `fn_prorrateo_ingreso({p_total: renta+refrigerador+internet, p_inicio: fecha})`; `p_monto_primer_mes` permite sobrescribirlo. No lo calcules en JavaScript.
+- Si `ultimo_mes_ya_pagado` es `true`, avisar: el cargo del cuarto anterior ya estaba pagado completo y no se tocó; **no hay saldos a favor**, el ajuste lo hace el usuario a mano (por ejemplo bajando `p_monto_primer_mes`). Pedir confirmación antes de guardar.
+- Es todo o nada: si algo falla no se cambia nada. Muestra el mensaje de la base.
+- Sigue a la persona: depósito, antigüedad, historial de Pronto Pago y descuento ya aprobado. En el mes del cambio, Cobranza muestra dos cargos de la misma persona (cuarto anterior y cuarto nuevo): son correctos.
+- Acción en la pestaña Cuartos del cuarto ocupado: "Cambiar de cuarto".
+
+### Depósitos (Fase 3)
+El depósito es de la **persona** (se mueve con ella). Ya no se maneja solo como número en la estancia.
+| Uso | Llamada | Quién |
+|---|---|---|
+| Lista | `from("v_depositos")` → `deposito_id, inquilino_id, inquilino, telefono, cuarto, inicio, fecha_salida, ya_salio, monto_recibido, fecha_recibido, estado, fecha_liquidacion, devuelto, retenido, metodo_devolucion, concepto_retencion, notas, pendiente_liquidar` | prop. y admin |
+| Registrar o corregir lo recibido | `rpc("registrar_deposito", {p_inquilino_id, p_monto, p_fecha})` | prop. y admin (solo mientras esté `Retenido`) |
+| Liquidar al salir | `rpc("liquidar_deposito", {p_inquilino_id, p_fecha, p_devuelto, p_retenido, p_metodo, p_concepto, p_notas})` | **solo propietario** |
+| Deshacer liquidación | `rpc("reabrir_deposito", {p_inquilino_id})` | solo propietario |
+Reglas (las aplica la base; muestra sus mensajes):
+- Estados: `Retenido` (en guarda), `Devuelto` (se devolvió todo o parte, con o sin deducciones) y `Aplicado` (se quedó completo por deducciones).
+- `p_devuelto + p_retenido` debe ser igual al monto recibido. Si hay retención, el **concepto es obligatorio**; si hay devolución, el **método** (nombres de `metodos_pago`).
+- Solo se liquida si el inquilino ya salió. El monto de depósito varía por inquilino (no asumas un mes de renta).
+- El depósito **no suma a la utilidad**. Lo retenido entra como ingreso del mes de la liquidación (columna `retenciones_deposito`); por eso no se liquida con retención en un mes cerrado.
+- Pantalla sugerida: sección "Depósitos" con filtro "Pendientes de liquidar" (`pendiente_liquidar`). En el formulario de alta y en la edición de la estancia, el depósito puede seguir capturándose con `p_deposito` / `update estancias.deposito`: la base lo sincroniza con la tabla de depósitos.
+- La utilidad (gráficas y cierre) ahora es: `renta_cobrada + recargos_cobrados + retenciones_deposito − gastos_operativos`.
 
 ### Alta de inquilinos
-Los campos del formulario son los de `alta_inquilino` (arriba). **No agregar** contacto de emergencia, correo ni escuela. "Cambio de cuarto" queda para la Fase 3.
+Los campos del formulario son los de `alta_inquilino` (arriba). **No agregar** contacto de emergencia, correo ni escuela. Para mover a un inquilino de cuarto usa `cambiar_cuarto` (siguiente sección).
 
 ### Gráficas
 Cinco gráficas, últimos 12 meses (filtrar en la app; la lógica ya viene calculada):
-1. Ingresos contra gastos y utilidad: `v_metricas_mensuales` (`renta_cobrada, recargos_cobrados, gastos_operativos, utilidad_operativa`). Solo propietario.
+1. Ingresos contra gastos y utilidad: `v_metricas_mensuales` (`renta_cobrada, recargos_cobrados, retenciones_deposito, gastos_operativos, utilidad_operativa`). Solo propietario.
 2. Ocupación: `v_metricas_mensuales` (`cuartos_ocupados, cuartos_totales, ocupacion_pct`).
 3. Cobranza: `v_metricas_mensuales` (`renta_facturada, renta_cobrada, pct_cobranza, vencido`).
 4. Costo de luz por medidor y por kWh: `v_consumo_medidor` filtrando `categoria = 'Luz'` (`monto, consumo, costo_unitario`). Solo propietario.
 5. Gasto por categoría: `from("v_gasto_por_categoria")` → `mes, categoria, tipo, monto`. Solo propietario.
-`utilidad_operativa = renta_cobrada + recargos_cobrados − gastos_operativos`. Para el administrador esas vistas de gastos llegan vacías o `null`: mostrar solo ocupación y cobranza (ocultar las otras tres).
+`utilidad_operativa = renta_cobrada + recargos_cobrados + retenciones_deposito − gastos_operativos`. Para el administrador esas vistas de gastos llegan vacías o `null`: mostrar solo ocupación y cobranza (ocultar las otras tres).
 Gráficas con SVG/canvas propios o una librería desde CDN con versión fija (cdnjs/jsdelivr), sin compilación.
 
 ### Respaldo (solo propietario)
-- `rpc("exportar_respaldo")` → JSON con una clave por tabla (`app_config, metodos_pago, medidores, cuartos, parametros, categorias_gasto, inquilinos, estancias, vigencias, pagos, cierres_mes, cierres_mes_fin, gastos, pronto_pago_aprobados` y `generado_en`). Una sola llamada alimenta **dos descargas**:
+- `rpc("exportar_respaldo")` → JSON con una clave por tabla (`app_config, metodos_pago, medidores, cuartos, parametros, categorias_gasto, inquilinos, estancias, vigencias, pagos, cierres_mes, cierres_mes_fin, gastos, pronto_pago_aprobados, depositos` y `generado_en`). Una sola llamada alimenta **dos descargas**:
   - `respaldo_AAAA-MM-DD.json` (Blob + enlace): es el que sirve para restaurar.
   - `respaldo_AAAA-MM-DD.xlsx`: un libro con una hoja por tabla, para abrir y consultar (no se usa para restaurar). Generarlo en el navegador con SheetJS (`xlsx`) desde CDN con versión fija (jsdelivr o cdnjs), sin compilación. Si la librería no carga, ofrecer al menos el JSON.
 - `rpc("ultimo_respaldo")` → `{fecha, dias, recordar}`: mostrar el recordatorio al propietario cuando `recordar` es true (nunca respaldó o pasaron 30 días; el umbral es el parámetro `dias_recordatorio_respaldo`). Para el administrador siempre llega `false`: no mostrar nada.
