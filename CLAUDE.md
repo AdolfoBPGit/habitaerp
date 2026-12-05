@@ -134,6 +134,20 @@ Reglas (las aplica la base; muestra sus mensajes con `falla(error)`):
 - Un cargo pagado sale de la lista; su historial se conserva y sigue visible en `v_contactos_cobranza` (`cargo_pagado`).
 - El respaldo incluye la tabla `cobranza_seguimiento`.
 
+### Cierre de año (solo propietario · Fase 3 · requiere `09_cierre_anio.sql`)
+| Uso | Llamada |
+|---|---|
+| Lista de años | `from("v_estado_anios")` → `anio, cerrado, cerrado_en, meses_cerrados, ingresos, gastos_operativos, utilidad_operativa` |
+| Resumen del año | `rpc("fn_resumen_anio", {p_anio})` → jsonb: `anio, cerrado, cerrado_en, meses[], totales{}, gasto_por_categoria[], cargos_pendientes{cargos, monto}, verificacion{}, pronto_pago_siguiente{}, depositos_pendientes, generado_en` (si está cerrado además `cobrado_despues_del_cierre` y `foto_desactualizada`) |
+| Cerrar | `rpc("cerrar_anio", {p_anio})` → el mismo resumen ya cerrado + `respaldo` (`{fecha, dias, recordar}`) |
+| Reabrir | `rpc("reabrir_anio", {p_anio})` (solo el año cerrado más reciente) |
+- `meses[]`: `periodo, cerrado, cuartos_ocupados, cuartos_totales, ocupacion_pct, renta_facturada, renta_cobrada, recargos_cobrados, retenciones_deposito, pct_cobranza, gastos_operativos, inversiones, utilidad_operativa`. `totales`: `meses_con_datos, renta_facturada, renta_cobrada, recargos_cobrados, retenciones_deposito, ingresos, gastos_operativos, inversiones, utilidad_operativa, ocupacion_promedio, pct_cobranza`. `gasto_por_categoria[]`: `categoria, tipo, monto, pct_del_gasto`. `pronto_pago_siguiente` = `fn_pronto_pago_resumen(año+1)`.
+- `verificacion`: `puede_cerrar`, `motivo` (texto listo para mostrar), `meses_faltantes[]`, `anio_terminado`, `anio_anterior_sin_cerrar`. **Solo se cierra cuando el año ya terminó** (desde el 1 de enero siguiente), **todos sus meses están cerrados** y el año anterior ya está cerrado. No lo recalcules en JavaScript: deshabilita "Cerrar año" cuando `puede_cerrar` sea false y muestra `motivo`.
+- Pantalla "Resumen del año" (menú Más, solo propietario): selector de año, tarjetas con ingresos, gastos, utilidad, ocupación promedio y % de cobranza; tabla mes por mes; gasto por categoría; avisos de `cargos_pendientes` y `depositos_pendientes`. Botón "Descargar Excel del año": arma en el navegador con SheetJS (misma librería que el respaldo) un libro con hojas Resumen, Meses y Gasto por categoría a partir del jsonb; nunca al repositorio.
+- Flujo "Cerrar año": confirmación → `cerrar_anio` → pantalla de éxito con 1) botón "Confirmar Pronto Pago de {año+1}" que lleva al panel de Pronto Pago (la base no lo aprueba sola), 2) ofrecer descargar el respaldo anual (JSON + Excel) y 3) aviso de depósitos pendientes si los hay.
+- Un año cerrado no admite cambios en sus cargos ni cobros ya registrados (tampoco reabrir uno de sus meses). **Sí se puede cobrar un cargo que seguía pendiente** y volver a cerrar el mes; si pasa, `foto_desactualizada` es true: mostrar "Se cobraron $X después del cierre" y ofrecer reabrir el año y cerrarlo de nuevo para actualizar la foto.
+- El respaldo incluye `cierres_anio`.
+
 ### Alta de inquilinos
 Los campos del formulario son los de `alta_inquilino` (arriba). **No agregar** contacto de emergencia, correo ni escuela. Para mover a un inquilino de cuarto usa `cambiar_cuarto` (siguiente sección).
 
@@ -148,7 +162,7 @@ Cinco gráficas, últimos 12 meses (filtrar en la app; la lógica ya viene calcu
 Gráficas con SVG/canvas propios o una librería desde CDN con versión fija (cdnjs/jsdelivr), sin compilación.
 
 ### Respaldo (solo propietario)
-- `rpc("exportar_respaldo")` → JSON con una clave por tabla (`app_config, metodos_pago, medidores, cuartos, parametros, categorias_gasto, inquilinos, estancias, vigencias, pagos, cierres_mes, cierres_mes_fin, gastos, pronto_pago_aprobados, depositos, cobranza_seguimiento` y `generado_en`). Una sola llamada alimenta **dos descargas**:
+- `rpc("exportar_respaldo")` → JSON con una clave por tabla (`app_config, metodos_pago, medidores, cuartos, parametros, categorias_gasto, inquilinos, estancias, vigencias, pagos, cierres_mes, cierres_mes_fin, gastos, pronto_pago_aprobados, depositos, cobranza_seguimiento, cierres_anio` y `generado_en`). Una sola llamada alimenta **dos descargas**:
   - `respaldo_AAAA-MM-DD.json` (Blob + enlace): es el que sirve para restaurar.
   - `respaldo_AAAA-MM-DD.xlsx`: un libro con una hoja por tabla, para abrir y consultar (no se usa para restaurar). Generarlo en el navegador con SheetJS (`xlsx`) desde CDN con versión fija (jsdelivr o cdnjs), sin compilación. Si la librería no carga, ofrecer al menos el JSON.
 - `rpc("ultimo_respaldo")` → `{fecha, dias, recordar}`: mostrar el recordatorio al propietario cuando `recordar` es true (nunca respaldó o pasaron 30 días; el umbral es el parámetro `dias_recordatorio_respaldo`). Para el administrador siempre llega `false`: no mostrar nada.

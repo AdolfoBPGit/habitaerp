@@ -48,6 +48,8 @@ estado.graficas = [];
 estado.recordarRespaldo = false;
 // Depósitos: filtro de la lista ("pendientes" = pendientes de liquidar) y búsqueda.
 estado.dep = { filtro: "pendientes", q: "" };
+// Resumen del año: año elegido en el selector (null = el que se sugiere al entrar).
+estado.anioRes = null;
 
 // ---------- 2. Utilidades ----------
 // esc(): convierte caracteres especiales a texto seguro. SE USA EN TODO dato que viene de la base
@@ -153,7 +155,7 @@ function irA(tab) {
   const PRINCIPALES = ["cobranza", "pagos", "cuartos", "revision"];
   const marcada = PRINCIPALES.includes(tab) ? tab : "mas";
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("activa", b.dataset.tab === marcada));
-  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos };
+  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio };
   $("#contenido").innerHTML = '<p class="vacio">Cargando…</p>';
   vistas[tab]().catch(falla);
 }
@@ -598,6 +600,8 @@ const MODULOS = [
   { tab: "inquilinos", ico: "👤", titulo: "Inquilinos", desc: "Alta, salida, cambio de renta e historial de estancias", soloPropietario: false },
   // Depósitos: ambos roles registran/corrigen lo recibido; liquidar y deshacer solo el propietario.
   { tab: "depositos", ico: "🔐", titulo: "Depósitos", desc: "Depósitos en guarda, pendientes de liquidar y liquidaciones", soloPropietario: false },
+  // Resumen y cierre de año: solo propietario.
+  { tab: "anio", ico: "📅", titulo: "Resumen del año", desc: "Ingresos, gastos y utilidad del año; cierre de año", soloPropietario: true },
   { tab: "respaldo", ico: "💾", titulo: "Respaldo", desc: "Descargar toda la información (JSON y Excel)", soloPropietario: true },
   // Gráficas: ambos roles; el administrador solo ve ocupación y cobranza.
   { tab: "graficas", ico: "📊", titulo: "Gráficas", desc: "Ingresos, ocupación, cobranza, luz y gastos (12 meses)", soloPropietario: false },
@@ -2020,47 +2024,11 @@ async function vistaRespaldo() {
       <div id="rp-res" role="status"></div></div>`;
 
   $("#rp-ir").onclick = async () => {
-    const b = $("#rp-ir"), res = $("#rp-res");
+    const b = $("#rp-ir");
     b.disabled = true;
-    res.innerHTML = '<p class="suave" style="margin-top:8px">Generando respaldo…</p>';
     try {
-      const { data, error: e } = await db.rpc("exportar_respaldo");
-      if (e) return falla(e);
-      const fecha = hoyISO();
-      // 1) JSON (para restaurar): tal cual lo entrega la base.
-      const urlJson = descargarArchivo(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), `respaldo_${fecha}.json`);
-      const tablas = Object.keys(data || {}).filter((k) => Array.isArray(data[k]));
-      const filas = tablas.reduce((a, k) => a + data[k].length, 0);
-      let enlaces = `<a class="btn" href="${urlJson}" download="respaldo_${fecha}.json">📄 JSON</a>`;
-      let notaExcel = "";
-      // 2) Excel (para consultar): una hoja por tabla + hoja "info". Si SheetJS no carga, se avisa y queda el JSON.
-      try {
-        const XLSX = await cargarSheetJS();
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Respaldo HabitaERP"], ["Generado en", String(data.generado_en || "")],
-          ["Uso", "Solo consulta. Para restaurar se usa el archivo .json"]]), "info");
-        tablas.forEach((k) => {
-          // Valores anidados (si los hubiera) se guardan como texto JSON para que no salgan como [object Object].
-          const rows = data[k].map((r) => Object.fromEntries(Object.entries(r).map(([c, v]) => [c, v !== null && typeof v === "object" ? JSON.stringify(v) : v])));
-          XLSX.utils.book_append_sheet(wb, rows.length ? XLSX.utils.json_to_sheet(rows) : XLSX.utils.aoa_to_sheet([["(sin registros)"]]), k.slice(0, 31));
-        });
-        const bin = XLSX.write(wb, { bookType: "xlsx", type: "array" });
-        const urlXlsx = descargarArchivo(new Blob([bin], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `respaldo_${fecha}.xlsx`);
-        enlaces += ` <a class="btn" href="${urlXlsx}" download="respaldo_${fecha}.xlsx">📊 Excel</a>`;
-      } catch (ex) {
-        console.error(ex);
-        notaExcel = `<p style="margin-top:8px"><span class="etq aviso">Aviso</span> Se descargó el JSON, pero el Excel no se pudo generar: ${esc(ex.message)}</p>`;
-      }
-      res.innerHTML = `<p style="margin-top:10px"><span class="etq ok">Listo</span> ${tablas.length} tablas · ${filas} registros.</p>
-        ${notaExcel}
-        <p class="suave" style="margin-top:6px">Si tu navegador no descargó algún archivo, tócalo aquí:</p>
-        <div class="acciones">${enlaces}</div>`;
-      aviso("Respaldo descargado");
-      // La base registró la exportación: se actualiza el estado y se quita el recordatorio.
-      const { data: u2 } = await db.rpc("ultimo_respaldo");
-      estado.recordarRespaldo = !!u2?.recordar;
-      marcarRecordatorio();
-      $("#rp-texto").innerHTML = estadoTxt(u2 || { fecha: new Date().toISOString(), dias: 0 });
+      if (!(await descargarRespaldo($("#rp-res")))) return;
+      $("#rp-texto").innerHTML = estadoTxt(estado.ultimoRespaldo || { fecha: new Date().toISOString(), dias: 0 });
       $("#rp-estado").style.borderColor = "";
       $("#rp-estado .etq").className = "etq ok";
       $("#rp-estado .etq").textContent = "Al día";
@@ -2068,6 +2036,50 @@ async function vistaRespaldo() {
       b.disabled = false;
     }
   };
+}
+
+// Genera y descarga el respaldo (JSON + Excel) y deja en `res` el resultado con enlaces de descarga.
+// La usan la pantalla Respaldo y el éxito del Cierre de año. Devuelve true si se descargó.
+async function descargarRespaldo(res) {
+  res.innerHTML = '<p class="suave" style="margin-top:8px">Generando respaldo…</p>';
+  const { data, error: e } = await db.rpc("exportar_respaldo");
+  if (e) { res.innerHTML = ""; falla(e); return false; }
+  const fecha = hoyISO();
+  // 1) JSON (para restaurar): tal cual lo entrega la base.
+  const urlJson = descargarArchivo(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), `respaldo_${fecha}.json`);
+  const tablas = Object.keys(data || {}).filter((k) => Array.isArray(data[k]));
+  const filas = tablas.reduce((a, k) => a + data[k].length, 0);
+  let enlaces = `<a class="btn" href="${urlJson}" download="respaldo_${fecha}.json">📄 JSON</a>`;
+  let notaExcel = "";
+  // 2) Excel (para consultar): una hoja por tabla + hoja "info". Si SheetJS no carga, se avisa y queda el JSON.
+  try {
+    const XLSX = await cargarSheetJS();
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Respaldo HabitaERP"], ["Generado en", String(data.generado_en || "")],
+      ["Uso", "Solo consulta. Para restaurar se usa el archivo .json"]]), "info");
+    tablas.forEach((k) => {
+      // Valores anidados (si los hubiera) se guardan como texto JSON para que no salgan como [object Object].
+      const rows = data[k].map((r) => Object.fromEntries(Object.entries(r).map(([c, v]) => [c, v !== null && typeof v === "object" ? JSON.stringify(v) : v])));
+      XLSX.utils.book_append_sheet(wb, rows.length ? XLSX.utils.json_to_sheet(rows) : XLSX.utils.aoa_to_sheet([["(sin registros)"]]), k.slice(0, 31));
+    });
+    const bin = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+    const urlXlsx = descargarArchivo(new Blob([bin], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `respaldo_${fecha}.xlsx`);
+    enlaces += ` <a class="btn" href="${urlXlsx}" download="respaldo_${fecha}.xlsx">📊 Excel</a>`;
+  } catch (ex) {
+    console.error(ex);
+    notaExcel = `<p style="margin-top:8px"><span class="etq aviso">Aviso</span> Se descargó el JSON, pero el Excel no se pudo generar: ${esc(ex.message)}</p>`;
+  }
+  res.innerHTML = `<p style="margin-top:10px"><span class="etq ok">Listo</span> ${tablas.length} tablas · ${filas} registros.</p>
+    ${notaExcel}
+    <p class="suave" style="margin-top:6px">Si tu navegador no descargó algún archivo, tócalo aquí:</p>
+    <div class="acciones">${enlaces}</div>`;
+  aviso("Respaldo descargado");
+  // La base registró la exportación: se actualiza el estado y se quita el recordatorio.
+  const { data: u2 } = await db.rpc("ultimo_respaldo");
+  estado.ultimoRespaldo = u2 || null;
+  estado.recordarRespaldo = !!u2?.recordar;
+  marcarRecordatorio();
+  return true;
 }
 
 // ---------- 7i. Depósitos (Fase 3) ----------
@@ -2272,6 +2284,236 @@ function modalLiquidar(d) {
     aviso(`Depósito ${r?.estado ? r.estado.toLowerCase() : "liquidado"}`);
     irA("depositos");
   };
+}
+
+// ---------- 7j. Resumen y cierre de año (Fase 3 · solo propietario) ----------
+// Fuentes:
+//  · v_estado_anios: años del sistema (anio, cerrado, cerrado_en, meses_cerrados, ingresos, gastos_operativos,
+//    utilidad_operativa) para el selector.
+//  · rpc fn_resumen_anio(p_anio) → jsonb {anio, cerrado, cerrado_en, meses[], totales{}, gasto_por_categoria[],
+//    cargos_pendientes{cargos, monto}, verificacion{puede_cerrar, motivo, meses_faltantes[], …},
+//    pronto_pago_siguiente{}, depositos_pendientes, generado_en}. Si el año está cerrado es la FOTO guardada al
+//    cerrar, más cobrado_despues_del_cierre y foto_desactualizada.
+//  · rpc cerrar_anio(p_anio) → el mismo resumen ya cerrado + respaldo {fecha, dias, recordar}.
+//  · rpc reabrir_anio(p_anio): solo el año cerrado más reciente.
+// Reglas (las aplica la base): solo se cierra un año terminado, con todos sus meses cerrados y el anterior
+// cerrado. Aquí NO se recalcula nada: el botón se habilita con verificacion.puede_cerrar y se muestra motivo.
+
+// Fracción → porcentaje con un decimal (para el peso de cada categoría de gasto).
+const pct1 = (x) => (x == null ? "—" : (Number(x) * 100).toFixed(1) + "%");
+
+async function vistaAnio() {
+  if (estado.rol !== "propietario") {
+    $("#contenido").innerHTML = '<p class="vacio">El resumen del año solo lo ve el propietario.</p>';
+    return;
+  }
+  const { data: anios, error } = await db.from("v_estado_anios").select("*");
+  if (error) throw error;
+  if (!anios || !anios.length) { $("#contenido").innerHTML = '<p class="vacio">Todavía no hay años con información.</p>'; return; }
+  // Año sugerido: el más antiguo de los ya terminados que sigue abierto (el que toca cerrar); si no hay, el más reciente.
+  const anioHoy = Number(hoyISO().slice(0, 4));
+  if (estado.anioRes == null || !anios.some((a) => a.anio === estado.anioRes)) {
+    const porCerrar = anios.filter((a) => !a.cerrado && a.anio < anioHoy).map((a) => a.anio).sort((a, b) => a - b);
+    estado.anioRes = porCerrar.length ? porCerrar[0] : Math.max(...anios.map((a) => a.anio));
+  }
+  const anio = estado.anioRes;
+  const selector = `<label>Año <select id="an-anio">${anios.map((a) =>
+    `<option value="${esc(a.anio)}" ${a.anio === anio ? "selected" : ""}>${esc(a.anio)}${a.cerrado ? " · 🔒 cerrado" : ` · ${esc(a.meses_cerrados)} mes(es) cerrados`}</option>`).join("")}</select></label>`;
+
+  const { data: r, error: e2 } = await db.rpc("fn_resumen_anio", { p_anio: anio });
+  if (e2) {
+    $("#contenido").innerHTML = selector + `<p class="vacio">${esc(e2.message)}</p>`;
+    $("#an-anio").onchange = (e) => { estado.anioRes = Number(e.target.value); irA("anio"); };
+    return;
+  }
+  const t = r.totales || {};
+  const meses = r.meses || [];
+  const gcat = r.gasto_por_categoria || [];
+  const v = r.verificacion || {};
+  const pend = r.cargos_pendientes || {};
+
+  // Estado del año: abierto (cálculo en vivo) o cerrado (foto), y si la foto quedó desactualizada.
+  const estadoAnio = r.cerrado
+    ? `<div class="tarjeta" style="margin-top:12px${r.foto_desactualizada ? "; border-color: var(--ambar)" : ""}">
+        <span class="etq info">🔒 Año cerrado</span> <span class="suave">el ${fechaHora(r.cerrado_en)} · cifras de la foto del cierre</span>
+        ${r.foto_desactualizada ? `<p style="margin:8px 0 0"><span class="etq aviso">Foto desactualizada</span>
+            Se cobraron <b>${dinero(r.cobrado_despues_del_cierre)}</b> después del cierre.</p>
+          <p class="suave" style="margin-top:4px">Para actualizar la foto, reabre el año y vuelve a cerrarlo.</p>
+          <div class="acciones"><button class="btn peligro" id="an-reabrir" type="button">Reabrir año</button></div>` : ""}
+      </div>`
+    : `<div class="tarjeta" style="margin-top:12px"><span class="etq aviso">Abierto</span>
+        <span class="suave">cifras en vivo al ${fechaHora(r.generado_en)}</span></div>`;
+
+  const avisos = [];
+  if (Number(pend.cargos) > 0) avisos.push(`<p style="margin:8px 0 0"><span class="etq mal">Pendiente</span> ${esc(pend.cargos)} cargo(s) del año sin pagar por <b>${dinero(pend.monto)}</b>.</p>`);
+  if (Number(r.depositos_pendientes) > 0) avisos.push(`<p style="margin:8px 0 0"><span class="etq aviso">Depósitos</span> ${esc(r.depositos_pendientes)} depósito(s) pendiente(s) de liquidar.
+      <button class="btn texto" data-ir-dep type="button">Ver depósitos</button></p>`);
+
+  const kpis = `<div class="kpis" style="margin-top:12px">
+      <div class="kpi"><small>Ingresos</small><b>${dinero(t.ingresos)}</b><small>renta + recargos + retenciones</small></div>
+      <div class="kpi"><small>Gastos operativos</small><b>${dinero(t.gastos_operativos)}</b><small>Inversiones ${dinero(t.inversiones)} (no restan)</small></div>
+      <div class="kpi${Number(t.utilidad_operativa) < 0 ? " kpi-alerta" : ""}" style="grid-column: span 2"><small>Utilidad operativa</small><b>${dinero(t.utilidad_operativa)}</b>
+        <small>${esc(t.meses_con_datos ?? meses.length)} mes(es) con datos</small></div>
+      <div class="kpi"><small>Ocupación promedio</small><b>${pctTxt(t.ocupacion_promedio)}</b></div>
+      <div class="kpi"><small>% de cobranza</small><b>${pctTxt(t.pct_cobranza)}</b><small>${dinero(t.renta_cobrada)} de ${dinero(t.renta_facturada)}</small></div>
+    </div>`;
+
+  const tablaMeses = `<div class="tarjeta viz-card"><h3>Mes por mes</h3>
+    <div class="tabla-scroll"><table>
+      <thead><tr><th>Mes</th><th class="num">Ocupación</th><th class="num">Facturado</th><th class="num">Cobrado</th><th class="num">Recargos</th>
+        <th class="num">Retenciones</th><th class="num">% cobranza</th><th class="num">Gastos op.</th><th class="num">Inversiones</th><th class="num">Utilidad</th></tr></thead>
+      <tbody>${meses.map((m) => `<tr>
+        <td>${m.cerrado ? "🔒 " : ""}${mesAnio(m.periodo)}</td>
+        <td class="num">${pctTxt(m.ocupacion_pct)}</td><td class="num">${dinero(m.renta_facturada)}</td><td class="num">${dinero(m.renta_cobrada)}</td>
+        <td class="num">${dinero(m.recargos_cobrados)}</td><td class="num">${dinero(m.retenciones_deposito)}</td><td class="num">${pctTxt(m.pct_cobranza)}</td>
+        <td class="num">${dinero(m.gastos_operativos)}</td><td class="num">${dinero(m.inversiones)}</td><td class="num"><b>${dinero(m.utilidad_operativa)}</b></td></tr>`).join("")}
+      </tbody>
+      <tfoot><tr><th>Total</th><th class="num">${pctTxt(t.ocupacion_promedio)}</th><th class="num">${dinero(t.renta_facturada)}</th><th class="num">${dinero(t.renta_cobrada)}</th>
+        <th class="num">${dinero(t.recargos_cobrados)}</th><th class="num">${dinero(t.retenciones_deposito)}</th><th class="num">${pctTxt(t.pct_cobranza)}</th>
+        <th class="num">${dinero(t.gastos_operativos)}</th><th class="num">${dinero(t.inversiones)}</th><th class="num">${dinero(t.utilidad_operativa)}</th></tr></tfoot>
+    </table></div>
+    <p class="suave" style="margin-top:6px">🔒 = mes cerrado. La ocupación del total es el promedio del año.</p></div>`;
+
+  const tablaCat = `<div class="tarjeta viz-card"><h3>Gasto por categoría</h3>
+    ${gcat.length ? `<div class="tabla-scroll"><table>
+      <thead><tr><th>Categoría</th><th>Tipo</th><th class="num">Monto</th><th class="num">% del gasto</th></tr></thead>
+      <tbody>${gcat.map((g) => `<tr><td>${esc(g.categoria)}</td><td>${esc(g.tipo)}</td><td class="num">${dinero(g.monto)}</td><td class="num">${pct1(g.pct_del_gasto)}</td></tr>`).join("")}</tbody>
+    </table></div>` : '<p class="vacio">Sin gastos en el año.</p>'}</div>`;
+
+  // Cierre: solo en un año abierto. Deshabilitado con el motivo que da la base.
+  const faltan = (v.meses_faltantes || []);
+  const cierre = r.cerrado ? "" : `<div class="tarjeta viz-card"><h3>Cerrar el año ${esc(r.anio)}</h3>
+      ${v.puede_cerrar
+        ? '<p class="suave" style="margin-top:6px">Todos los meses están cerrados. Al cerrar se guarda la foto del año y sus cobros ya registrados no se pueden modificar.</p>'
+        : `<p style="margin:6px 0 0"><span class="etq aviso">Aún no</span> ${esc(v.motivo || "No se puede cerrar todavía.")}</p>
+           ${faltan.length ? `<p style="margin-top:6px">${faltan.map((f) => `<span class="etq mal" style="margin:2px">${mesAnio(f)}</span>`).join(" ")}</p>` : ""}`}
+      <div class="acciones"><button class="btn primario" id="an-cerrar" type="button" ${v.puede_cerrar ? "" : "disabled"}>🔒 Cerrar año</button></div></div>`;
+
+  $("#contenido").innerHTML = selector + estadoAnio + avisos.join("") + kpis + tablaMeses + tablaCat + `
+    <div class="acciones"><button class="btn" id="an-excel" type="button">📊 Descargar Excel del año</button></div>
+    <div id="an-excel-res" role="status"></div>` + cierre;
+
+  $("#an-anio").onchange = (e) => { estado.anioRes = Number(e.target.value); irA("anio"); };
+  const irDep = $("[data-ir-dep]");
+  if (irDep) irDep.onclick = () => { estado.dep.filtro = "pendientes"; irA("depositos"); };
+  $("#an-excel").onclick = () => excelAnio(r, $("#an-excel"), $("#an-excel-res"));
+
+  const bc = $("#an-cerrar");
+  if (bc && v.puede_cerrar) bc.onclick = async () => {
+    if (!confirm(`¿Cerrar el año ${r.anio}?\n\nSe guarda la foto del año (utilidad ${dinero(t.utilidad_operativa)}). ` +
+      `Después no se podrán modificar sus cargos ni cobros ya registrados (sí cobrar lo que siga pendiente). ` +
+      `Para corregir habrá que reabrir el año.`)) return;
+    bc.disabled = true;
+    const { data: rc, error: e3 } = await db.rpc("cerrar_anio", { p_anio: r.anio });
+    bc.disabled = false;
+    if (e3) return falla(e3);
+    exitoCierreAnio(rc);
+  };
+
+  const br = $("#an-reabrir");
+  if (br) br.onclick = async () => {
+    if (!confirm(`¿Reabrir el año ${r.anio}?\n\nSe borra la foto del cierre. Es para corregir: después vuelve a cerrarlo ` +
+      `para guardar la foto actualizada.`)) return;
+    br.disabled = true;
+    const { error: e4 } = await db.rpc("reabrir_anio", { p_anio: r.anio });
+    br.disabled = false;
+    if (e4) return falla(e4);
+    aviso(`Año ${r.anio} reabierto`);
+    irA("anio");
+  };
+}
+
+// Pantalla de éxito tras cerrar el año: 1) confirmar Pronto Pago del año siguiente (la base no lo aprueba sola),
+// 2) descargar el respaldo (JSON + Excel) y 3) aviso de depósitos pendientes. rc = respuesta de cerrar_anio.
+function exitoCierreAnio(rc) {
+  const sig = Number(rc.anio) + 1;
+  const pp = rc.pronto_pago_siguiente || {};
+  const rsp = rc.respaldo || {};
+  $("#contenido").innerHTML = `
+    <div class="tarjeta" style="border-color: var(--verde)">
+      <span class="etq ok">Listo</span>
+      <h2 style="margin-top:6px">Año ${esc(rc.anio)} cerrado</h2>
+      <p class="suave" style="margin-top:4px">Utilidad operativa del año: <b>${dinero(rc.totales?.utilidad_operativa)}</b></p></div>
+
+    <div class="tarjeta viz-card"><h3>1. Pronto Pago de ${sig}</h3>
+      <p class="suave" style="margin-top:6px">${esc(pp.elegibles ?? 0)} elegible(s) · ${esc(pp.aprobados ?? 0)} ya aprobado(s) · potencial ${dinero(pp.monto_potencial)}.
+        La lista no se aprueba sola: revísala y confírmala.</p>
+      <div class="acciones"><button class="btn primario" id="ex-pp" type="button">🏅 Confirmar Pronto Pago de ${sig}</button></div></div>
+
+    <div class="tarjeta viz-card"><h3>2. Respaldo del año</h3>
+      <p class="suave" style="margin-top:6px">${rsp.fecha ? `Último respaldo: ${fechaHora(rsp.fecha)} (hace ${esc(rsp.dias)} día(s)).` : "Todavía no hay ningún respaldo."}
+        Descarga ahora el respaldo con el año ya cerrado.</p>
+      <div class="acciones"><button class="btn" id="ex-resp" type="button">💾 Descargar respaldo (JSON y Excel)</button></div>
+      <div id="ex-resp-res" role="status"></div></div>
+
+    ${Number(rc.depositos_pendientes) > 0 ? `<div class="tarjeta viz-card" style="border-color: var(--ambar)"><h3>3. Depósitos pendientes</h3>
+      <p style="margin:6px 0 0"><span class="etq aviso">Aviso</span> Hay ${esc(rc.depositos_pendientes)} depósito(s) de inquilinos que ya salieron sin liquidar.</p>
+      <div class="acciones"><button class="btn" id="ex-dep" type="button">Ver depósitos</button></div></div>` : ""}
+
+    <div class="acciones"><button class="btn" id="ex-volver" type="button">Ver resumen del año</button></div>`;
+
+  $("#ex-pp").onclick = () => { estado.ppAnio = sig; irA("prontopago"); };
+  $("#ex-resp").onclick = async () => {
+    const b = $("#ex-resp");
+    b.disabled = true;
+    try { await descargarRespaldo($("#ex-resp-res")); } finally { b.disabled = false; }
+  };
+  const bd = $("#ex-dep");
+  if (bd) bd.onclick = () => { estado.dep.filtro = "pendientes"; irA("depositos"); };
+  $("#ex-volver").onclick = () => irA("anio");
+}
+
+// Excel del año con SheetJS (misma librería y versión fija del respaldo): hojas Resumen, Meses y
+// Gasto por categoría, armadas tal cual desde el jsonb de fn_resumen_anio (sin recalcular). Si no carga, se avisa.
+async function excelAnio(r, boton, res) {
+  boton.disabled = true;
+  try {
+    let XLSX;
+    try { XLSX = await cargarSheetJS(); }
+    catch (ex) { res.innerHTML = `<p style="margin-top:8px"><span class="etq aviso">Aviso</span> ${esc(ex.message)} No se pudo generar el Excel.</p>`; return; }
+    const t = r.totales || {}, p = r.cargos_pendientes || {};
+    const resumen = [
+      ["Resumen del año", r.anio],
+      ["Estado", r.cerrado ? "Cerrado" : "Abierto"],
+      ["Cerrado en", r.cerrado_en || ""],
+      ["Generado en", r.generado_en || ""],
+      [],
+      ["Meses con datos", t.meses_con_datos],
+      ["Renta facturada", t.renta_facturada],
+      ["Renta cobrada", t.renta_cobrada],
+      ["Recargos cobrados", t.recargos_cobrados],
+      ["Retenciones de depósito", t.retenciones_deposito],
+      ["Ingresos", t.ingresos],
+      ["Gastos operativos", t.gastos_operativos],
+      ["Inversiones", t.inversiones],
+      ["Utilidad operativa", t.utilidad_operativa],
+      ["Ocupación promedio", t.ocupacion_promedio],
+      ["% de cobranza", t.pct_cobranza],
+      [],
+      ["Cargos pendientes", p.cargos],
+      ["Monto pendiente", p.monto],
+      ["Depósitos pendientes de liquidar", r.depositos_pendientes],
+    ];
+    if (r.cerrado) resumen.push(["Cobrado después del cierre", r.cobrado_despues_del_cierre], ["Foto desactualizada", r.foto_desactualizada ? "Sí" : "No"]);
+    // Encabezados en español; los valores van tal cual vienen de la base (porcentajes como fracción).
+    const COLS = [["periodo", "Mes"], ["cerrado", "Cerrado"], ["cuartos_ocupados", "Cuartos ocupados"], ["cuartos_totales", "Cuartos totales"],
+      ["ocupacion_pct", "Ocupación"], ["renta_facturada", "Renta facturada"], ["renta_cobrada", "Renta cobrada"], ["recargos_cobrados", "Recargos cobrados"],
+      ["retenciones_deposito", "Retenciones de depósito"], ["pct_cobranza", "% cobranza"], ["gastos_operativos", "Gastos operativos"],
+      ["inversiones", "Inversiones"], ["utilidad_operativa", "Utilidad operativa"]];
+    const filasMeses = [COLS.map((c) => c[1]), ...(r.meses || []).map((m) => COLS.map(([k]) => (k === "cerrado" ? (m[k] ? "Sí" : "No") : m[k])))];
+    const filasCat = [["Categoría", "Tipo", "Monto", "% del gasto"], ...(r.gasto_por_categoria || []).map((g) => [g.categoria, g.tipo, g.monto, g.pct_del_gasto])];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(resumen), "Resumen");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(filasMeses), "Meses");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(filasCat), "Gasto por categoría");
+    const bin = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+    const nombre = `resumen_${r.anio}.xlsx`;
+    const url = descargarArchivo(new Blob([bin], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), nombre);
+    res.innerHTML = `<p class="suave" style="margin-top:8px">Si no se descargó, tócalo aquí: <a href="${url}" download="${esc(nombre)}">${esc(nombre)}</a></p>`;
+    aviso("Excel del año descargado");
+  } finally {
+    boton.disabled = false;
+  }
 }
 
 iniciar();
