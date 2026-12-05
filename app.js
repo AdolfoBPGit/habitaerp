@@ -50,6 +50,8 @@ estado.recordarRespaldo = false;
 estado.dep = { filtro: "pendientes", q: "" };
 // Resumen del año: año elegido en el selector (null = el que se sugiere al entrar).
 estado.anioRes = null;
+// Ayuda: texto del buscador.
+estado.ayudaQ = "";
 
 // ---------- 2. Utilidades ----------
 // esc(): convierte caracteres especiales a texto seguro. SE USA EN TODO dato que viene de la base
@@ -155,7 +157,7 @@ function irA(tab) {
   const PRINCIPALES = ["cobranza", "pagos", "cuartos", "revision"];
   const marcada = PRINCIPALES.includes(tab) ? tab : "mas";
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("activa", b.dataset.tab === marcada));
-  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio };
+  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio, ayuda: vistaAyuda };
   $("#contenido").innerHTML = '<p class="vacio">Cargando…</p>';
   vistas[tab]().catch(falla);
 }
@@ -607,6 +609,8 @@ const MODULOS = [
   { tab: "graficas", ico: "📊", titulo: "Gráficas", desc: "Ingresos, ocupación, cobranza, luz y gastos (12 meses)", soloPropietario: false },
   // Pronto Pago: lo ven ambos roles; confirmar y retirar solo el propietario (se ocultan los botones).
   { tab: "prontopago", ico: "🏅", titulo: "Pronto Pago", desc: "Descuento de enero: quién lo gana y confirmar la lista", soloPropietario: false },
+  // Ayuda: todos los roles; cada uno ve solo las secciones de ayuda.js marcadas para su rol.
+  { tab: "ayuda", ico: "❓", titulo: "Ayuda", desc: "Guía de uso: cómo cobrar, dar de alta, cambiar de cuarto y más", soloPropietario: false },
 ];
 async function vistaMas() {
   const visibles = MODULOS.filter((m) => !m.soloPropietario || estado.rol === "propietario");
@@ -2514,6 +2518,67 @@ async function excelAnio(r, boton, res) {
   } finally {
     boton.disabled = false;
   }
+}
+
+// ---------- 7k. Ayuda (todos los roles) ----------
+// Fuente: window.AYUDA, definido en ayuda.js (se carga antes de app.js y está en el SHELL del service worker,
+// así que funciona sin conexión). Estructura: {version, secciones:[{id, titulo, icono, roles, bloques:[{tipo, texto}]}]}.
+// Se muestran solo las secciones cuyo roles incluye el rol actual (rol_actual()). Es texto plano: todo con esc().
+// Tipos de bloque: p = párrafo · li = viñeta · aviso = recuadro destacado con la etiqueta "Importante".
+// El contenido NO se edita aquí: se cambia en ayuda.js.
+
+// Texto para buscar: minúsculas y sin acentos ("cobranza" encuentra "Cobránza" y al revés).
+const sinAcentos = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+async function vistaAyuda() {
+  const A = window.AYUDA;
+  if (!A || !Array.isArray(A.secciones)) {
+    $("#contenido").innerHTML = '<p class="vacio">No se pudo cargar la ayuda. Abre la app de nuevo con conexión.</p>';
+    return;
+  }
+  const secciones = A.secciones.filter((s) => Array.isArray(s.roles) && s.roles.includes(estado.rol));
+  $("#contenido").innerHTML = `
+    <label>Buscar en la ayuda <input id="ay-q" type="search" placeholder="Ej. depósito, recargo, WhatsApp" value="${esc(estado.ayudaQ)}" autocomplete="off"></label>
+    <p class="suave" id="ay-cuenta" style="margin-top:10px"></p>
+    <div class="lista" id="ay-lista"></div>
+    ${A.version ? `<p class="suave" style="margin-top:12px; text-align:center">Guía versión ${esc(A.version)}</p>` : ""}`;
+
+  // Pinta la lista según la búsqueda. Se redibuja solo la lista (no la pantalla) para no perder el foco del buscador.
+  const pintar = () => {
+    const q = sinAcentos(estado.ayudaQ.trim());
+    const visibles = secciones.filter((s) => !q || sinAcentos(s.titulo).includes(q)
+      || (s.bloques || []).some((b) => sinAcentos(b.texto).includes(q)));
+    $("#ay-cuenta").textContent = q ? `${visibles.length} sección(es) con “${estado.ayudaQ.trim()}”` : `${visibles.length} sección(es)`;
+    $("#ay-lista").innerHTML = visibles.map((s) => `
+      <details class="tarjeta ayuda" ${q ? "open" : ""}>
+        <summary><span aria-hidden="true">${esc(s.icono || "•")}</span> ${esc(s.titulo)}</summary>
+        <div class="ayuda-cuerpo">${bloquesAyuda(s.bloques || [])}</div>
+      </details>`).join("") || '<p class="vacio">Nada coincide con la búsqueda.</p>';
+  };
+  pintar();
+  $("#ay-q").oninput = (e) => {
+    estado.ayudaQ = e.target.value;
+    clearTimeout(vistaAyuda._t);
+    vistaAyuda._t = setTimeout(pintar, 200);
+  };
+}
+
+// Convierte los bloques en HTML. Las viñetas seguidas se agrupan en una sola lista <ul>.
+function bloquesAyuda(bloques) {
+  let html = "", enLista = false;
+  bloques.forEach((b) => {
+    if (b.tipo === "li") {
+      if (!enLista) { html += "<ul>"; enLista = true; }
+      html += `<li>${esc(b.texto)}</li>`;
+      return;
+    }
+    if (enLista) { html += "</ul>"; enLista = false; }
+    html += b.tipo === "aviso"
+      ? `<div class="ayuda-aviso"><span class="etq aviso">Importante</span><p>${esc(b.texto)}</p></div>`
+      : `<p>${esc(b.texto)}</p>`;
+  });
+  if (enLista) html += "</ul>";
+  return html;
 }
 
 iniciar();

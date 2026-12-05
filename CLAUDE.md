@@ -18,7 +18,7 @@ PWA de control de rentas de 20 cuartos para estudiantes (edificios A y B). La us
 8. Si falta una vista, función o permiso en la base, **no lo simules en la app**: dilo y pide al propietario el script SQL (se diseña en el chat de Claude).
 
 ## Archivos
-`index.html` (estructura) · `app.js` (login, consultas, captura) · `styles.css` · `config.js` · `sw.js` y `manifest.webmanifest` (instalación y arranque) · `icons/` · `docs/` (reglas de negocio .docx).
+`index.html` (estructura) · `app.js` (login, consultas, captura) · `ayuda.js` (textos de la pantalla Ayuda) · `styles.css` · `config.js` · `sw.js` y `manifest.webmanifest` (instalación y arranque) · `icons/` · `docs/` (reglas de negocio .docx).
 
 ## Roles
 - **propietario:** todo (gastos, cambio de renta, cierres, respaldo, parámetros, bitácora).
@@ -147,6 +147,12 @@ Reglas (las aplica la base; muestra sus mensajes con `falla(error)`):
 - Flujo "Cerrar año": confirmación → `cerrar_anio` → pantalla de éxito con 1) botón "Confirmar Pronto Pago de {año+1}" que lleva al panel de Pronto Pago (la base no lo aprueba sola), 2) ofrecer descargar el respaldo anual (JSON + Excel) y 3) aviso de depósitos pendientes si los hay.
 - Un año cerrado no admite cambios en sus cargos ni cobros ya registrados (tampoco reabrir uno de sus meses). **Sí se puede cobrar un cargo que seguía pendiente** y volver a cerrar el mes; si pasa, `foto_desactualizada` es true: mostrar "Se cobraron $X después del cierre" y ofrecer reabrir el año y cerrarlo de nuevo para actualizar la foto.
 - El respaldo incluye `cierres_anio`.
+
+### Ayuda y guía del administrador (Fase 3)
+- `ayuda.js` (raíz del repositorio) define `window.AYUDA = {version, secciones:[{id, titulo, icono, roles, bloques:[{tipo:"p"|"li"|"aviso", texto}]}]}`. Es **texto plano**: pintarlo siempre con `esc()`. No contiene datos reales.
+- Pantalla "Ayuda" (menú Más, todos los roles): lista de secciones desplegables y un buscador que filtra por título y texto. Mostrar solo las secciones cuyo `roles` incluya el rol de `rol_actual()`. `p` = párrafo, `li` = viñeta, `aviso` = recuadro destacado con la etiqueta "Importante".
+- `ayuda.js` se carga con `<script src="ayuda.js">` antes de `app.js` y se agrega a `SHELL` en `sw.js` para que funcione sin conexión.
+- Si cambia una regla, el texto se actualiza en `ayuda.js` (y en el PDF `docs/HabitaERP Guia del administrador.pdf`); el contenido se pide en el chat de Claude, no se improvisa.
 
 ### Alta de inquilinos
 Los campos del formulario son los de `alta_inquilino` (arriba). **No agregar** contacto de emergencia, correo ni escuela. Para mover a un inquilino de cuarto usa `cambiar_cuarto` (siguiente sección).

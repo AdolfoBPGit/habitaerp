@@ -1,0 +1,373 @@
+// Contenido de la pantalla Ayuda (texto plano: la app lo escapa con esc()).
+// Cada sección trae roles: se muestra solo a esos roles. Fuente: la misma de la guía en PDF.
+window.AYUDA = {
+ "version": "2026-12",
+ "secciones": [
+  {
+   "id": "empezar",
+   "titulo": "Para empezar",
+   "icono": "🚀",
+   "roles": [
+    "administrador",
+    "propietario"
+   ],
+   "bloques": [
+    {
+     "tipo": "p",
+     "texto": "Entra con tu correo y contraseña. Arriba verás tu rol. El botón Salir cierra tu sesión."
+    },
+    {
+     "tipo": "li",
+     "texto": "Android: en Chrome abre el menú ⋮ y elige Instalar app."
+    },
+    {
+     "tipo": "li",
+     "texto": "iPhone o iPad: en Safari toca Compartir y elige Agregar a pantalla de inicio. En Mac: Archivo, Agregar al Dock."
+    },
+    {
+     "tipo": "li",
+     "texto": "Cuando haya una versión nueva, abre la app dos veces para que se actualice."
+    },
+    {
+     "tipo": "aviso",
+     "texto": "Los mensajes de error están en español y dicen qué pasó. Léelos antes de volver a intentar."
+    }
+   ]
+  },
+  {
+   "id": "cobranza",
+   "titulo": "Cobranza: lo que hay que cobrar",
+   "icono": "💬",
+   "roles": [
+    "administrador",
+    "propietario"
+   ],
+   "bloques": [
+    {
+     "tipo": "p",
+     "texto": "La lista muestra lo pendiente de cobro, con el mayor atraso arriba."
+    },
+    {
+     "tipo": "li",
+     "texto": "En gracia: el inquilino paga la renta sin recargo hasta el día 14 del mes."
+    },
+    {
+     "tipo": "li",
+     "texto": "Vencido: desde el día 15 se suma un recargo por cada semana de atraso (hoy $50). El sistema calcula el total; no lo cambies a mano."
+    },
+    {
+     "tipo": "li",
+     "texto": "Para cobrar, toca Registrar pago, elige la fecha y el método y guarda. No hay pagos parciales: se cobra el cargo completo."
+    },
+    {
+     "tipo": "li",
+     "texto": "Si un cuarto sale en el mismo mes que entra otro inquilino, verás dos cargos del mismo cuarto. Cada uno es de una persona: cobra el que corresponde."
+    },
+    {
+     "tipo": "li",
+     "texto": "Si un cargo de enero trae descuento, es el Pronto Pago que aprobó el propietario. No lo modifiques."
+    }
+   ]
+  },
+  {
+   "id": "seguimiento",
+   "titulo": "Seguimiento y WhatsApp",
+   "icono": "📲",
+   "roles": [
+    "administrador",
+    "propietario"
+   ],
+   "bloques": [
+    {
+     "tipo": "p",
+     "texto": "Anota cada vez que contactes a un inquilino que debe, para que no se pierda el hilo."
+    },
+    {
+     "tipo": "li",
+     "texto": "Toca Anotar contacto, elige el medio (WhatsApp, llamada o en persona), escribe qué se habló y, si prometió pagar, la fecha de la promesa (máximo 30 días)."
+    },
+    {
+     "tipo": "li",
+     "texto": "Verás el último contacto de cada cargo. Si la fecha prometida pasa y no pagó, aparece Promesa vencida."
+    },
+    {
+     "tipo": "li",
+     "texto": "Los cargos vencidos sin contacto en 7 días o más, o con la promesa vencida, quedan marcados como Requiere seguimiento."
+    },
+    {
+     "tipo": "li",
+     "texto": "Botón WhatsApp: elige el tipo de mensaje (recordatorio, vencido o promesa vencida), revísalo, edítalo si quieres y se abre WhatsApp. Tú lo envías; la app nunca manda nada sola."
+    },
+    {
+     "tipo": "li",
+     "texto": "Si el inquilino no tiene un teléfono válido, la app avisa. Corrígelo en Cuartos."
+    },
+    {
+     "tipo": "li",
+     "texto": "Si anotaste un contacto por error, bórralo dentro de las 24 horas siguientes. Después pídelo al propietario."
+    }
+   ]
+  },
+  {
+   "id": "pagos",
+   "titulo": "Pagos",
+   "icono": "💵",
+   "roles": [
+    "administrador",
+    "propietario"
+   ],
+   "bloques": [
+    {
+     "tipo": "li",
+     "texto": "Consulta los pagos por mes y busca por cuarto o por nombre."
+    },
+    {
+     "tipo": "li",
+     "texto": "El candado 🔒 indica un mes cerrado: sus pagos ya no se editan."
+    },
+    {
+     "tipo": "li",
+     "texto": "Un cargo pendiente de un mes cerrado sí se puede cobrar."
+    },
+    {
+     "tipo": "aviso",
+     "texto": "Si registraste un pago con un dato equivocado y ya no te deja corregirlo, avisa al propietario. No intentes repetirlo."
+    }
+   ]
+  },
+  {
+   "id": "cuartos",
+   "titulo": "Cuartos",
+   "icono": "🛏️",
+   "roles": [
+    "administrador",
+    "propietario"
+   ],
+   "bloques": [
+    {
+     "tipo": "p",
+     "texto": "Muestra qué cuartos están ocupados, la renta de cada uno y su historial de pagos."
+    },
+    {
+     "tipo": "li",
+     "texto": "Puedes corregir el teléfono (10 dígitos), las notas y el depósito de un inquilino."
+    },
+    {
+     "tipo": "li",
+     "texto": "Aquí también se cambia a un inquilino de cuarto (ver más abajo). El alta y la salida de inquilinos se explican en sus propias secciones."
+    }
+   ]
+  },
+  {
+   "id": "alta",
+   "titulo": "Nuevo inquilino",
+   "icono": "➕",
+   "roles": [
+    "administrador",
+    "propietario"
+   ],
+   "bloques": [
+    {
+     "tipo": "li",
+     "texto": "Datos obligatorios: cuarto, nombre, teléfono, fecha de ingreso y renta. Refrigerador, internet adicional y depósito son opcionales."
+    },
+    {
+     "tipo": "li",
+     "texto": "No pidas ni captures contacto de emergencia, correo o escuela: no se usan."
+    },
+    {
+     "tipo": "li",
+     "texto": "Si llega después del día 1, el primer cargo es proporcional a los días que quedan del mes (cuenta el día de llegada) y no lleva recargo. El formulario te muestra el monto antes de guardar; solo cámbialo si el propietario lo indicó."
+    },
+    {
+     "tipo": "li",
+     "texto": "Los meses siguientes se crean con Generar cargos (ver Revisión)."
+    },
+    {
+     "tipo": "aviso",
+     "texto": "Si el cuarto está ocupado, primero registra la salida del inquilino anterior. Si sale y entra otro el mismo mes, funciona sin cambiar nada."
+    }
+   ]
+  },
+  {
+   "id": "salida",
+   "titulo": "Salida de un inquilino",
+   "icono": "🚪",
+   "roles": [
+    "administrador",
+    "propietario"
+   ],
+   "bloques": [
+    {
+     "tipo": "li",
+     "texto": "Indica la fecha de salida y el monto a cobrar del último mes. Es obligatorio: pon 0 si ese mes ya no se cobra."
+    },
+    {
+     "tipo": "li",
+     "texto": "Si el cargo de ese mes ya estaba pagado, el sistema avisa y no lo cambia."
+    },
+    {
+     "tipo": "li",
+     "texto": "Confirma antes de guardar."
+    },
+    {
+     "tipo": "aviso",
+     "texto": "La devolución o retención del depósito la hace el propietario. Avísale cuando alguien salga."
+    }
+   ]
+  },
+  {
+   "id": "cambio",
+   "titulo": "Cambio de cuarto",
+   "icono": "🔁",
+   "roles": [
+    "administrador",
+    "propietario"
+   ],
+   "bloques": [
+    {
+     "tipo": "p",
+     "texto": "Úsalo cuando un inquilino se mueve a otro cuarto. No lo hagas con una salida y un alta."
+    },
+    {
+     "tipo": "li",
+     "texto": "En Cuartos, abre el cuarto ocupado y elige Cambiar de cuarto."
+    },
+    {
+     "tipo": "li",
+     "texto": "Captura: cuarto nuevo (libre), fecha del cambio, monto a cobrar del último mes en el cuarto que deja (0 si no se cobra) y la renta, refrigerador e internet del cuarto nuevo."
+    },
+    {
+     "tipo": "li",
+     "texto": "El primer cargo del cuarto nuevo es proporcional a los días restantes; la app lo muestra antes de guardar."
+    },
+    {
+     "tipo": "li",
+     "texto": "La persona conserva su antigüedad, su depósito y su Pronto Pago."
+    },
+    {
+     "tipo": "li",
+     "texto": "En el mes del cambio verás dos cargos de la misma persona: es correcto."
+    },
+    {
+     "tipo": "aviso",
+     "texto": "Si la app avisa que el cargo del cuarto anterior ya estaba pagado, no se toca. Ajusta el primer cargo del cuarto nuevo con el propietario."
+    }
+   ]
+  },
+  {
+   "id": "depositos",
+   "titulo": "Depósitos",
+   "icono": "🏦",
+   "roles": [
+    "administrador",
+    "propietario"
+   ],
+   "bloques": [
+    {
+     "tipo": "li",
+     "texto": "El depósito es de la persona y la sigue si cambia de cuarto."
+    },
+    {
+     "tipo": "li",
+     "texto": "Puedes registrar o corregir el monto recibido y su fecha mientras el depósito siga en guarda."
+    },
+    {
+     "tipo": "li",
+     "texto": "La pantalla Depósitos tiene el filtro Pendientes de liquidar: son inquilinos que ya salieron y su depósito sigue en guarda. Avisa al propietario, que es quien lo liquida."
+    }
+   ]
+  },
+  {
+   "id": "revision",
+   "titulo": "Revisión y Generar cargos",
+   "icono": "✅",
+   "roles": [
+    "administrador",
+    "propietario"
+   ],
+   "bloques": [
+    {
+     "tipo": "li",
+     "texto": "Al empezar cada mes, abre Revisión y toca Generar cargos. Crea los cargos que faltan y no duplica los que ya existen."
+    },
+    {
+     "tipo": "li",
+     "texto": "Revisión también muestra controles automáticos de calidad de los datos. Si alguno marca algo por corregir, atiéndelo o avisa al propietario."
+    },
+    {
+     "tipo": "aviso",
+     "texto": "No se pueden crear cargos en un mes cerrado."
+    }
+   ]
+  },
+  {
+   "id": "limites",
+   "titulo": "Lo que no puedes hacer",
+   "icono": "🔒",
+   "roles": [
+    "administrador"
+   ],
+   "bloques": [
+    {
+     "tipo": "p",
+     "texto": "Estas funciones son solo del propietario. Si las necesitas, pídeselas:"
+    },
+    {
+     "tipo": "li",
+     "texto": "Gastos, utilidad y gráficas de gastos."
+    },
+    {
+     "tipo": "li",
+     "texto": "Cambiar la renta de un cuarto."
+    },
+    {
+     "tipo": "li",
+     "texto": "Cerrar o reabrir un mes o un año."
+    },
+    {
+     "tipo": "li",
+     "texto": "Aprobar la lista de Pronto Pago y liquidar depósitos."
+    },
+    {
+     "tipo": "li",
+     "texto": "Borrar pagos y descargar el respaldo."
+    }
+   ]
+  },
+  {
+   "id": "propietario",
+   "titulo": "Tareas del propietario",
+   "icono": "👤",
+   "roles": [
+    "propietario"
+   ],
+   "bloques": [
+    {
+     "tipo": "p",
+     "texto": "Rutina sugerida."
+    },
+    {
+     "tipo": "li",
+     "texto": "Cada mes: revisar la cobranza y los contactos pendientes, capturar los gastos del mes (luz, agua, internet y demás) y, cuando termine el mes, cerrarlo."
+    },
+    {
+     "tipo": "li",
+     "texto": "Cuando se va un inquilino: liquidar su depósito (lo devuelto más lo retenido debe ser igual a lo recibido; si retienes, anota el concepto)."
+    },
+    {
+     "tipo": "li",
+     "texto": "Cada 30 días: descargar el respaldo (JSON y Excel) y guardarlo fuera del repositorio."
+    },
+    {
+     "tipo": "li",
+     "texto": "En enero: cerrar el año, confirmar la lista de Pronto Pago del año siguiente y descargar el respaldo anual."
+    },
+    {
+     "tipo": "aviso",
+     "texto": "Los respaldos tienen datos personales. Nunca los subas a GitHub."
+    }
+   ]
+  }
+ ]
+};
