@@ -1,0 +1,121 @@
+# HabitaERP · contexto del proyecto para Claude Code
+
+PWA de control de rentas de 20 cuartos para estudiantes (edificios A y B). La usan el propietario (Adolfo) y, a futuro, un administrador. Idioma de la app, mensajes y comentarios: **español de México**.
+
+## Arquitectura
+- **Frontend:** HTML + CSS + JavaScript **sin framework y sin paso de compilación** (archivos estáticos en la raíz). Se publica en **GitHub Pages**, en un repositorio **público**.
+- **Backend:** Supabase (PostgreSQL + Auth). Cliente `@supabase/supabase-js` 2.45.4 desde CDN (jsdelivr). Credenciales públicas en `config.js` (URL y publishable key).
+- **Los scripts SQL viven en otra carpeta (`habitaerp-fase0/sql`) y los ejecuta el propietario a mano en el SQL Editor de Supabase.** Este repositorio NO los contiene.
+
+## Reglas de oro (no romperlas)
+1. **La lógica de negocio vive en la base de datos** (vistas y funciones). La app solo muestra y captura. No recalcules recargos, descuentos, vigencias ni cierres en JavaScript.
+2. **Todo dato que venga de la base se escapa con `esc()` antes de ponerlo en HTML.** Nunca uses `innerHTML` con texto sin escapar.
+3. **Fechas como texto `YYYY-MM-DD`.** No uses `new Date('YYYY-MM-DD')` para mostrar fechas (corre un día por la zona horaria). Usa las utilidades de `app.js` (`mesAnio`, `fechaCorta`, `hoyISO`).
+4. **Nunca** pongas en el repositorio llaves `secret` / `service_role`, datos reales de inquilinos, ni scripts `*_PRIVADO.sql`, respaldos `.json` o `.xlsx`.
+5. **Código comentado en español** en las partes importantes: qué hace, de dónde salen los datos y qué regla aplica. Mantén ese estilo.
+6. Si cambias `app.js`, `styles.css` o `index.html`, **sube `VERSION` en `sw.js`** para que los celulares tomen la versión nueva.
+7. Mobile-first (se usa en Android y laptop), con tema claro/oscuro. Botones de al menos 44 px de alto.
+8. Si falta una vista, función o permiso en la base, **no lo simules en la app**: dilo y pide al propietario el script SQL (se diseña en el chat de Claude).
+
+## Archivos
+`index.html` (estructura) · `app.js` (login, consultas, captura) · `styles.css` · `config.js` · `sw.js` y `manifest.webmanifest` (instalación y arranque) · `icons/` · `docs/` (reglas de negocio .docx).
+
+## Roles
+- **propietario:** todo (gastos, cambio de renta, cierres, respaldo, parámetros, bitácora).
+- **administrador:** cobranza, pagos, alta de inquilinos y salidas. No ve gastos ni utilidad.
+La app obtiene el rol con `rpc("rol_actual")` y debe ocultar lo que el rol no puede usar (la base lo impide de todos modos).
+
+## Contrato con la base de datos (Fase 1 · ya en uso)
+Vistas: `v_cobranza`, `v_pagos`, `v_vigencia_actual`, `v_resumen_cobranza`, `v_revision`. Tabla: `metodos_pago`.
+Funciones: `rol_actual()`, `registrar_pago(p_cuarto, p_periodo, p_fecha, p_metodo, p_pago_id)` (`p_pago_id` opcional; obligatorio en la práctica si hay relevo de inquilinos, ver Fase 2), `generar_cargos(p_periodo)`.
+Nota: `v_cobranza` tiene la columna nueva `pago_id` (al final) desde `06_fase2.sql`.
+
+## Contrato con la base de datos (Fase 2 · requiere `06_fase2.sql` ya ejecutado)
+
+### Inquilinos y cuartos
+| Uso | Llamada | Quién | Notas |
+|---|---|---|---|
+| Alta de inquilino | `rpc("alta_inquilino", {p_cuarto, p_nombre, p_telefono, p_inicio, p_renta_base, p_refrigerador, p_internet_adicional, p_deposito, p_primer_mes, p_monto_primer_mes, p_pronto_pago_previo, p_notas})` | prop. y admin | Crea inquilino + estancia + vigencia **+ el primer cargo**. Si `p_inicio` es después del día 1, el primer cargo es el **prorrateo** de los días que quedan del mes (contando el de llegada) y **sin recargo**; `p_monto_primer_mes` permite sobrescribir el monto. Si llega el día 1, o `p_primer_mes` es un mes posterior, el primer cargo es la renta completa con recargo normal. Obligatorios: los 5 primeros. Devuelve `{inquilino_id, estancia_id, vigencia_id, primer_mes, cargo_id, monto_primer_cargo}`. Los meses siguientes se generan con "Generar cargos". |
+| Vista previa del prorrateo | `rpc("fn_prorrateo_ingreso", {p_total, p_inicio})` → número | prop. y admin | Úsala para mostrar "Primer cargo: $X" en el formulario antes de guardar (p_total = renta + refrigerador + internet). No lo calcules en JS. |
+| Salida de inquilino | `rpc("registrar_salida", {p_cuarto, p_fecha_salida, p_monto_ultimo_mes, p_ultimo_mes})` | prop. y admin | **`p_monto_ultimo_mes` es obligatorio** (el formulario debe pedirlo siempre): importe a cobrar del mes de salida. `0` = ese mes no se cobra (el último mes cobrado pasa a ser el anterior y el cuarto queda libre ese mes). Si el cargo de ese mes ya está pagado, el monto no se aplica. Devuelve `{estancia_id, ultimo_mes_cobrado, monto_ultimo_mes, ultimo_mes_ya_pagado, cargos_eliminados}`; si `ultimo_mes_ya_pagado` es true, avisar al usuario. Pedir confirmación antes. |
+| Cambio de renta | `rpc("cambiar_renta", {p_cuarto, p_desde, p_renta_base, p_refrigerador, p_internet_adicional, p_motivo})` | solo propietario | `p_desde` = primer mes con la nueva renta (se normaliza al día 1). Refrigerador/internet en `null` conservan el valor actual. |
+| Historial de estancias | `from("v_estancias")` | prop. y admin | Columnas: `estancia_id, cuarto, inquilino_id, inquilino, telefono, inicio, fin, deposito, pronto_pago_previo, notas, estado ('Vigente'/'Terminada'), meses_estancia`. |
+| Editar teléfono, notas, depósito | `update` directo a `inquilinos` / `estancias` | prop. y admin | El teléfono se valida a 10 dígitos en la base (acepta 52, espacios y guiones). |
+Los errores de estas funciones traen mensajes claros en español: muéstralos tal cual con `falla(error)`.
+**Relevo en el mismo mes (frecuente):** un cuarto puede tener dos inquilinos en un mismo mes (sale uno el 15, entra otro el 20). Cada uno tiene su propia estancia y **su propio cargo** ese mes. Consecuencias para la app:
+- `v_cobranza` puede traer **dos filas del mismo cuarto y periodo**, cada una con su nombre, teléfono y `pago_id`. Mostrarlas como cargos separados.
+- Para pagar, **siempre** llamar `rpc("registrar_pago", {p_cuarto, p_periodo, p_fecha, p_metodo, p_pago_id})` con el `pago_id` del cargo (en `v_pagos` es la columna `id`). Sin `p_pago_id` solo funciona si hay un único cargo pendiente en ese cuarto y mes; si hay dos, la base responde con un error pidiendo elegir.
+- Nunca identificar un cargo solo por `cuarto + periodo`; usar `pago_id` / `id`.
+- `v_vigencia_actual` sigue teniendo una fila por cuarto (el inquilino más reciente). Su columna nueva `fin_estancia` trae la fecha de salida cuando el inquilino ya salió pero su último mes aún corre: mostrar "Salió el …".
+- `v_pagos` trae `estancia_id` (al final).
+- El alta sobre un cuarto cuyo inquilino anterior sale el mismo mes **funciona**: no hay que cambiar el primer mes de cobro.
+`v_pagos` tiene ahora la columna `ajuste` (`null` = cargo normal; con texto = importe ajustado a propósito: `Prorrateo de ingreso` o `Ajuste por salida`). Mostrar una etiqueta cuando tenga valor.
+
+### Gastos (solo propietario)
+| Uso | Llamada |
+|---|---|
+| Lista | `from("v_gastos")` → `id, fecha, periodo_inicio, periodo_fin, meses, categoria, tipo, concepto, medidor, cuarto, proveedor, metodo, monto, monto_mensual, consumo, comprobante, promedio_previo, variacion, alerta` |
+| Alta / edición / borrado | `insert` / `update` / `delete` directo a `gastos` (campos: `fecha, periodo_inicio, periodo_fin, categoria, concepto, medidor, cuarto, proveedor, monto, metodo, consumo, comprobante`) |
+| Aviso previo de duplicado | `rpc("fn_gasto_duplicado", {p_categoria, p_medidor, p_periodo_inicio})` → id o `null` |
+| Catálogos | `from("categorias_gasto")` (`nombre, tipo`), `from("medidores")` (`codigo, edificio`) |
+| Categorías | `insert` / `update` / `delete` directo a `categorias_gasto` (solo propietario) |
+Reglas (las hace cumplir la base; la app solo avisa antes y muestra el mensaje de error con `falla(error)`):
+- `periodo_inicio` y `periodo_fin` son día 1; `periodo_fin` `null` = solo ese mes; `monto > 0`. Un recibo de varios meses se reparte en partes iguales, para **cualquier** categoría: el formulario pide "mes inicial" y "mes final".
+- `Luz` exige medidor. Pedir `consumo` en kWh (opcional) para calcular el costo por kWh.
+- **Duplicados bloqueados** solo para `Luz` (mismo medidor), `Agua` e `Internet`: un gasto por categoría, medidor y `periodo_inicio`. Antes de guardar, llama a `fn_gasto_duplicado`; si devuelve id, avisa y ofrece **editar el existente** (no hay opción de continuar). Las demás categorías pueden repetirse. Los traslapes de meses NO se bloquean.
+- **Mes cerrado:** un gasto no se crea, edita ni borra si alguno de los meses que cubre está cerrado. Para evitar el error, la app puede deshabilitar editar/borrar cuando `v_estado_meses.cerrado` sea true para esos meses; la base lo impide de todos modos.
+- `cuarto` opcional (gasto de un cuarto específico). `comprobante` es solo una casilla de sí/no, **decisión definitiva: no habrá fotos de comprobantes**.
+- **Categorías:** el propietario puede crear y editar nombre y tipo (`Operativo` resta a la utilidad; `Inversión` no). `Luz`, `Agua` e `Internet` son de sistema: no se renombran ni se borran. No se borra una categoría con gastos. No se renombra ni cambia de tipo una categoría con gastos en meses cerrados. Al renombrar, los gastos la siguen solos. Deshabilita esas acciones en la interfaz cuando se pueda y muestra el mensaje de la base si falla.
+- El umbral de alerta de consumo es el parámetro `alerta_consumo_pct` (**30 %**); la app usa la columna `alerta` de `v_gastos`, no recalcula.
+
+### Medidores y consumo
+`from("v_consumo_medidor")` → `mes, categoria ('Luz','Agua','Internet'), medidor ('General' para agua e internet), monto, consumo, costo_unitario, cuartos_atendidos (solo luz), promedio_previo, variacion`. Marcar como alerta cuando `variacion > 0.30` (o usar `alerta` de `v_gastos`). No hay captura de lecturas de medidor: solo el recibo con su consumo.
+
+### Cierre y reapertura de mes (solo propietario)
+- `from("v_estado_meses")` → `periodo, cargos, pagados, pendientes, pagos_sin_cerrar, cerrado, cerrado_en, recomendado_cerrar`.
+- `from("v_cierres")` → `periodo, cerrado_en, cerrado_por, pagos_cerrados, pagos_pendientes, renta_facturada, renta_cobrada, recargos_cobrados, gastos_operativos, inversiones, utilidad_operativa` (la "foto financiera" del cierre; solo el propietario ve el dinero).
+- `rpc("cerrar_mes", {p_periodo})` y `rpc("reabrir_mes", {p_periodo})`. Siempre con confirmación. **El cierre es manual:** mostrar un recordatorio cuando haya meses terminados con `recomendado_cerrar` true; no ofrecer cerrar el mes en curso sin advertir que aún no termina. Reabrir debe advertir que es para corregir y volver a cerrar; al reabrir se borra la foto y al cerrar de nuevo se regenera.
+- En un mes cerrado: no se crean cargos nuevos, no se editan ni borran los pagos ya cobrados, no se crean/editan/borran gastos que cubran ese mes. **Un cargo pendiente de un mes cerrado sí se puede cobrar** (registrar_pago); después `recomendado_cerrar` vuelve a ser true y el propietario vuelve a cerrar.
+- Comparar en pantalla la foto contra los números actuales ayuda a detectar cambios posteriores al cierre.
+
+### Pronto Pago (el propietario confirma la lista)
+El descuento **ya no se aplica solo**: solo lo reciben los inquilinos aprobados por el propietario.
+- `rpc("fn_pronto_pago_panel", {p_anio})` (sin parámetro = próximo enero) → una fila por cuarto: `cuarto, inquilino, inicio, cumple_antiguedad, ventana_inicio, meses (12 símbolos), a_tiempo, tarde, por_completar, estado, perdio_en, descuento, aprobado, aprobado_en, monto_aprobado`. Es la fuente de la pantalla.
+- Símbolos de `meses`: ✔ a tiempo · ✘ tarde · ? sin registro · … pendiente a tiempo · · futuro · — antes de llegar.
+- Estados: `Elegible`, `Perdió`, `Incompleto`, `No aplica (antigüedad)`.
+- `rpc("fn_pronto_pago_resumen", {p_anio})` → `{anio, elegibles, perdieron, incompletos, no_aplica, monto_confirmado, monto_potencial, aprobados, monto_aprobado}`.
+- **Confirmar:** `rpc("aprobar_pronto_pago", {p_anio})` (solo propietario) aprueba a todos los `Elegible`. Devuelve `{anio, nuevos, total_aprobados, monto_total, ya_pagados}`. Si `ya_pagados` no está vacío, mostrar esos cuartos: pagaron enero **antes** de aprobarse y ese pago ya salió sin descuento (compensar a mano). Pedir confirmación antes de aprobar.
+- **Retirar:** `rpc("retirar_pronto_pago", {p_anio, p_cuarto})` (solo propietario). Falla si el cargo de enero ya se cobró con descuento. Aviso para el usuario: si se vuelve a confirmar la lista, los Elegibles retirados regresan.
+- El descuento aprobado aparece en `v_pagos.descuento_actual` / `total_actual` del cargo de enero (cobranza lo muestra) y queda fijo al registrar el pago. Tabla de lectura: `pronto_pago_aprobados` (`anio, estancia_id, cuarto, monto, aprobado_por, aprobado_en`; la leen propietario y administrador; solo se escribe con las dos funciones).
+- **Regla decidida:** un cambio de cuarto **NO reinicia la antigüedad** del inquilino y sus pagos siguen contando para el Pronto Pago. El cambio de cuarto se construye en la Fase 3 (diseño en la base: la misma persona con dos estancias, y Pronto Pago contando antigüedad y pagos por persona). Mientras no exista, **no lo simules en la app con salida + alta** (eso reiniciaría la antigüedad); avisa al propietario.
+
+### Alta de inquilinos
+Los campos del formulario son los de `alta_inquilino` (arriba). **No agregar** contacto de emergencia, correo ni escuela. "Cambio de cuarto" queda para la Fase 3.
+
+### Gráficas
+Cinco gráficas, últimos 12 meses (filtrar en la app; la lógica ya viene calculada):
+1. Ingresos contra gastos y utilidad: `v_metricas_mensuales` (`renta_cobrada, recargos_cobrados, gastos_operativos, utilidad_operativa`). Solo propietario.
+2. Ocupación: `v_metricas_mensuales` (`cuartos_ocupados, cuartos_totales, ocupacion_pct`).
+3. Cobranza: `v_metricas_mensuales` (`renta_facturada, renta_cobrada, pct_cobranza, vencido`).
+4. Costo de luz por medidor y por kWh: `v_consumo_medidor` filtrando `categoria = 'Luz'` (`monto, consumo, costo_unitario`). Solo propietario.
+5. Gasto por categoría: `from("v_gasto_por_categoria")` → `mes, categoria, tipo, monto`. Solo propietario.
+`utilidad_operativa = renta_cobrada + recargos_cobrados − gastos_operativos`. Para el administrador esas vistas de gastos llegan vacías o `null`: mostrar solo ocupación y cobranza (ocultar las otras tres).
+Gráficas con SVG/canvas propios o una librería desde CDN con versión fija (cdnjs/jsdelivr), sin compilación.
+
+### Respaldo (solo propietario)
+- `rpc("exportar_respaldo")` → JSON con una clave por tabla (`app_config, metodos_pago, medidores, cuartos, parametros, categorias_gasto, inquilinos, estancias, vigencias, pagos, cierres_mes, cierres_mes_fin, gastos, pronto_pago_aprobados` y `generado_en`). Una sola llamada alimenta **dos descargas**:
+  - `respaldo_AAAA-MM-DD.json` (Blob + enlace): es el que sirve para restaurar.
+  - `respaldo_AAAA-MM-DD.xlsx`: un libro con una hoja por tabla, para abrir y consultar (no se usa para restaurar). Generarlo en el navegador con SheetJS (`xlsx`) desde CDN con versión fija (jsdelivr o cdnjs), sin compilación. Si la librería no carga, ofrecer al menos el JSON.
+- `rpc("ultimo_respaldo")` → `{fecha, dias, recordar}`: mostrar el recordatorio al propietario cuando `recordar` es true (nunca respaldó o pasaron 30 días; el umbral es el parámetro `dias_recordatorio_respaldo`). Para el administrador siempre llega `false`: no mostrar nada.
+- Los archivos de respaldo tienen datos personales: nunca van al repositorio (el `.gitignore` ya excluye `*.json`, `*.xlsx` y `respaldo/`).
+
+## Orden sugerido de la Fase 2 (acordado)
+1. Gastos · 2. Medidores · 3. Cierre y reapertura de mes · 4. Pronto Pago · 5. Alta y edición de inquilinos y estancias · 6. Gráficas y métricas · 7. Respaldo.
+Las reglas de cada módulo ya están decididas (ver arriba): no las reabras ni las cambies sin preguntar al propietario.
+Una pestaña o sección por módulo; mantener las 4 pestañas actuales y agregar un menú "Más" para lo nuevo. Probar cada módulo antes de seguir con el siguiente.
+
+## Cómo probar sin tocar datos reales
+Los datos reales están en Supabase. Para probar la interfaz sin conexión se puede sustituir `window.supabase` por un cliente simulado (ver el patrón de pruebas con Playwright: un `mock.js` con datos de ejemplo). No crees ni borres datos reales durante las pruebas.
+
+## Despliegue
+`git add . && git commit -m "…" && git push` → GitHub Pages publica solo (1–2 min). Tras publicar, abrir la app dos veces en el celular para tomar la versión nueva.
