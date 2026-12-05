@@ -60,6 +60,7 @@ h1, h2, h3 { margin: 0; }
 @media (prefers-color-scheme: dark) { .btn.primario { color: #062925; } }
 .btn.wa { background: #16a34a; border-color: #16a34a; color: #fff; text-decoration: none; display: inline-flex; align-items: center; }
 .btn.texto { border: 0; background: none; color: var(--verde); min-height: 36px; padding: 6px 8px; }
+a.btn { text-decoration: none; display: inline-flex; align-items: center; } /* enlaces con forma de botón */
 .btn[disabled] { opacity: .5; cursor: default; }
 
 label { display: block; font-size: .85rem; color: var(--suave); margin-top: 12px; }

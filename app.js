@@ -2528,6 +2528,8 @@ async function excelAnio(r, boton, res) {
 // El contenido NO se edita aquí: se cambia en ayuda.js.
 
 // Texto para buscar: minúsculas y sin acentos ("cobranza" encuentra "Cobránza" y al revés).
+// Ruta de la guía en PDF (los espacios del nombre van codificados en la URL).
+const GUIA_PDF = "docs/HabitaERP%20Guia%20del%20administrador.pdf";
 const sinAcentos = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
 async function vistaAyuda() {
@@ -2537,7 +2539,10 @@ async function vistaAyuda() {
     return;
   }
   const secciones = A.secciones.filter((s) => Array.isArray(s.roles) && s.roles.includes(estado.rol));
+  // La misma guía en PDF (docs/ del repositorio, se publica junto con la app). Se puede descargar o imprimir.
   $("#contenido").innerHTML = `
+    <div class="acciones" style="margin-top:0">
+      <a class="btn" href="${GUIA_PDF}" download="HabitaERP Guia del administrador.pdf">📄 Descargar guía en PDF</a></div>
     <label>Buscar en la ayuda <input id="ay-q" type="search" placeholder="Ej. depósito, recargo, WhatsApp" value="${esc(estado.ayudaQ)}" autocomplete="off"></label>
     <p class="suave" id="ay-cuenta" style="margin-top:10px"></p>
     <div class="lista" id="ay-lista"></div>
