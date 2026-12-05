@@ -24,7 +24,7 @@ h1, h2, h3 { margin: 0; }
 .chip { margin-left: 8px; padding: 2px 8px; border-radius: 99px; font-size: .75rem; background: var(--verde-claro); color: var(--verde); }
 .contenido { max-width: 760px; margin: 0 auto; padding: 16px 16px calc(84px + env(safe-area-inset-bottom)); }
 
-.tabs { position: fixed; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: repeat(4, 1fr);
+.tabs { position: fixed; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: repeat(5, 1fr);
   background: var(--card); border-top: 1px solid var(--borde); padding-bottom: env(safe-area-inset-bottom); z-index: 5; }
 .tabs button { background: none; border: 0; padding: 8px 4px; font-size: .75rem; color: var(--suave); cursor: pointer; }
 .tabs button span { display: block; font-size: 1.25rem; }
@@ -63,6 +63,13 @@ input, select { width: 100%; margin-top: 4px; padding: 10px; font-size: 1rem; bo
   border: 1px solid var(--borde); background: var(--bg); color: var(--txt); min-height: 44px; }
 .filtros { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .filtros label { margin-top: 0; }
+/* Menú "Más": cada módulo es una tarjeta-botón a lo ancho */
+.menu-item { width: 100%; text-align: left; display: flex; justify-content: space-between; align-items: center; font: inherit; color: var(--txt); cursor: pointer; min-height: 56px; }
+/* Formulario de gasto: dos columnas en pantallas anchas, una en celular */
+.dos-col { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.dos-col > label, .dos-col input, .dos-col select { min-width: 0; } /* que los campos de fecha/mes no desborden */
+@media (max-width: 360px) { .dos-col { grid-template-columns: 1fr; } }
+.btn.peligro { color: var(--rojo); border-color: var(--rojo); }
 
 .login { min-height: 100dvh; display: grid; place-items: center; padding: 16px; }
 .login-caja { width: 100%; max-width: 380px; }

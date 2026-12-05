@@ -15,6 +15,7 @@
      1. Conexión y estado      4. Cobranza del día
      2. Utilidades             5. Registrar pago
      3. Sesión y navegación    6. Pagos · Cuartos · Revisión
+                               7. Menú "Más" · Gastos (Fase 2)
    ===================================================================== */
 
 // ---------- 1. Conexión y estado ----------
@@ -30,6 +31,9 @@ const MXN = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN",
 
 // Estado en memoria de la pantalla: rol del usuario, pestaña activa, catálogo de métodos de pago y filtros.
 const estado = { rol: null, tab: "cobranza", metodos: [], filtroPagos: { periodo: "", cuarto: "" }, busquedaCuartos: "" };
+// Gastos (solo propietario): filtro por mes cubierto y categoría, y catálogos que se cargan una sola vez.
+estado.filtroGastos = { mes: null, categoria: "" };
+estado.catGastos = null; // { categorias: [{nombre, tipo}], medidores: [{codigo, edificio}], cuartos: [codigo] }
 
 // ---------- 2. Utilidades ----------
 // esc(): convierte caracteres especiales a texto seguro. SE USA EN TODO dato que viene de la base
@@ -46,6 +50,17 @@ function fechaCorta(f) { if (!f) return "—"; const [y, m, d] = String(f).split
 function hoyISO() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 // El "periodo" de un cargo siempre es el día 1 del mes (así lo exige la base).
 function primerDiaMesISO() { return hoyISO().slice(0, 8) + "01"; }
+// Suma n meses a un 'YYYY-MM-01' trabajando con el texto (sin Date, por la zona horaria).
+function mesMas(iso, n) {
+  let [y, m] = String(iso).split("-").map(Number);
+  m += n;
+  y += Math.floor((m - 1) / 12);
+  m = (((m - 1) % 12) + 12) % 12 + 1;
+  return `${y}-${String(m).padStart(2, "0")}-01`;
+}
+// <input type="month"> usa 'YYYY-MM'; la base guarda los periodos como 'YYYY-MM-01'.
+const aMes = (iso) => (iso ? String(iso).slice(0, 7) : "");
+const deMes = (v) => (v ? v + "-01" : null);
 
 let tAviso;
 function aviso(texto, malo = false) {
@@ -122,10 +137,13 @@ $("#btn-salir").addEventListener("click", async () => { await db.auth.signOut();
 // ---------- navegación ----------
 document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => irA(b.dataset.tab)));
 // Cambia de pestaña y carga su contenido. Cualquier error de consulta se muestra como aviso rojo.
+// Los módulos de la Fase 2 (Gastos, …) se abren desde "Más"; mientras están abiertos se resalta "Más".
 function irA(tab) {
   estado.tab = tab;
-  document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("activa", b.dataset.tab === tab));
-  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision };
+  const PRINCIPALES = ["cobranza", "pagos", "cuartos", "revision"];
+  const marcada = PRINCIPALES.includes(tab) ? tab : "mas";
+  document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("activa", b.dataset.tab === marcada));
+  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos };
   $("#contenido").innerHTML = '<p class="vacio">Cargando…</p>';
   vistas[tab]().catch(falla);
 }
@@ -380,6 +398,228 @@ async function vistaRevision() {
     if (err) return falla(err);
     aviso(`${n} cargo(s) generado(s)`);
     irA("revision");
+  };
+}
+
+// ---------- 7a. Menú "Más" ----------
+// Módulos de la Fase 2. Cada uno indica si es solo del propietario: al administrador no se le muestra
+// (la base lo impide de todos modos por RLS).
+const MODULOS = [
+  { tab: "gastos", ico: "🧾", titulo: "Gastos", desc: "Recibos de luz, agua, internet y otros gastos", soloPropietario: true },
+];
+async function vistaMas() {
+  const visibles = MODULOS.filter((m) => !m.soloPropietario || estado.rol === "propietario");
+  $("#contenido").innerHTML = visibles.length
+    ? `<div class="lista">${visibles.map((m) => `
+        <button class="tarjeta menu-item" data-mod="${m.tab}" type="button">
+          <span><strong>${m.ico} ${esc(m.titulo)}</strong><br><span class="suave">${esc(m.desc)}</span></span>
+          <span class="suave">›</span></button>`).join("")}</div>`
+    : '<p class="vacio">Por ahora no hay más módulos para tu rol.</p>';
+  $("#contenido").querySelectorAll("[data-mod]").forEach((b) => b.addEventListener("click", () => irA(b.dataset.mod)));
+}
+
+// ---------- 7b. Gastos (solo propietario) ----------
+// Fuente: vista v_gastos (tipo de la categoría, meses que cubre, monto mensual y alerta de consumo; todo lo
+// calcula la base). Captura: insert/update/delete directo a la tabla gastos; la base valida:
+//  · periodo_inicio y periodo_fin son día 1 del mes; periodo_fin null = solo ese mes,
+//  · monto > 0 y la categoría Luz exige medidor,
+//  · no se crean, editan ni borran gastos que cubran un mes cerrado.
+// Un recibo de varios meses se reparte en partes iguales (monto_mensual de la vista).
+// En v_gastos, periodo_fin ya viene relleno con periodo_inicio cuando es de un solo mes.
+
+// Catálogos para el formulario: categorías (con su tipo), medidores de luz y cuartos activos.
+async function catalogosGastos() {
+  if (estado.catGastos) return estado.catGastos;
+  const [cat, med, cua] = await Promise.all([
+    db.from("categorias_gasto").select("nombre,tipo").order("nombre"),
+    db.from("medidores").select("codigo,edificio").order("codigo"),
+    db.from("cuartos").select("codigo").eq("activo", true).order("codigo"),
+  ]);
+  if (cat.error) throw cat.error;
+  if (med.error) throw med.error;
+  if (cua.error) throw cua.error;
+  estado.catGastos = { categorias: cat.data || [], medidores: med.data || [], cuartos: (cua.data || []).map((c) => c.codigo) };
+  return estado.catGastos;
+}
+
+// Unidad del consumo según la categoría (solo para la etiqueta).
+const unidadConsumo = (cat) => (cat === "Luz" ? "kWh" : cat === "Agua" ? "m³" : "");
+
+async function vistaGastos() {
+  if (estado.rol !== "propietario") {
+    $("#contenido").innerHTML = '<p class="vacio">Los gastos solo los ve el propietario.</p>';
+    return;
+  }
+  const cat = await catalogosGastos();
+  if (estado.filtroGastos.mes === null) estado.filtroGastos.mes = primerDiaMesISO();
+  const { mes, categoria } = estado.filtroGastos;
+
+  // Filtro por mes: gastos cuyo periodo cubre ese mes (inicio ≤ mes ≤ fin).
+  let q = db.from("v_gastos").select("*");
+  if (mes) q = q.lte("periodo_inicio", mes).gte("periodo_fin", mes);
+  if (categoria) q = q.eq("categoria", categoria);
+  const { data, error } = await q.order("fecha", { ascending: false }).order("id", { ascending: false });
+  if (error) throw error;
+  const filas = data || [];
+
+  // Totales de lo mostrado. Con un mes elegido se suma la parte mensual (monto_mensual de la base);
+  // con "Todos los meses" se suma el monto total de cada recibo.
+  const campo = mes ? "monto_mensual" : "monto";
+  const suma = (tipo) => filas.filter((g) => g.tipo === tipo).reduce((s, g) => s + Number(g[campo] || 0), 0);
+  const alertas = filas.filter((g) => g.alerta).length;
+
+  // Meses del filtro: 2 hacia adelante (recibos adelantados) y 24 hacia atrás.
+  const opcionesMes = [];
+  for (let i = 2; i >= -24; i--) opcionesMes.push(mesMas(primerDiaMesISO(), i));
+
+  $("#contenido").innerHTML = `
+    <div class="filtros">
+      <label>Mes cubierto <select id="fg-mes">
+        <option value="" ${!mes ? "selected" : ""}>Todos los meses</option>
+        ${opcionesMes.map((p) => `<option value="${p}" ${p === mes ? "selected" : ""}>${mesAnio(p)}</option>`).join("")}</select></label>
+      <label>Categoría <select id="fg-cat"><option value="">Todas</option>
+        ${cat.categorias.map((c) => `<option ${c.nombre === categoria ? "selected" : ""}>${esc(c.nombre)}</option>`).join("")}</select></label>
+    </div>
+    <div class="kpis" style="margin-top:12px">
+      <div class="kpi"><small>Operativos${mes ? " de " + mesAnio(mes) : ""}</small><b>${dinero(suma("Operativo"))}</b><small>Restan a la utilidad</small></div>
+      <div class="kpi"><small>Inversiones${mes ? " de " + mesAnio(mes) : ""}</small><b>${dinero(suma("Inversión"))}</b><small>No restan</small></div>
+    </div>
+    ${alertas ? `<p style="margin-top:10px"><span class="etq mal">⚠ ${alertas} recibo(s) con consumo fuera de lo normal</span></p>` : ""}
+    <div class="acciones"><button class="btn primario" id="g-nuevo" type="button">＋ Nuevo gasto</button></div>
+    <div class="lista">${filas.map((g) => {
+      const periodo = Number(g.meses) > 1
+        ? `${mesAnio(g.periodo_inicio)} – ${mesAnio(g.periodo_fin)} · ${g.meses} meses · ${dinero(g.monto_mensual)}/mes`
+        : mesAnio(g.periodo_inicio);
+      const detalle = [g.concepto, g.proveedor].filter(Boolean).map(esc).join(" · ");
+      const u = unidadConsumo(g.categoria);
+      return `<article class="tarjeta" data-g="${esc(g.id)}" style="cursor:pointer">
+        <div class="fila"><div><strong>${esc(g.categoria)}</strong>${g.medidor ? " · Medidor " + esc(g.medidor) : ""}${g.cuarto ? " · " + esc(g.cuarto) : ""}<br>
+          ${detalle ? `<span class="suave">${detalle}</span><br>` : ""}
+          <span class="suave">${periodo}</span></div>
+          <div style="text-align:right"><div class="monto">${dinero(g.monto)}</div>
+          <span class="etq ${g.tipo === "Inversión" ? "info" : "aviso"}">${esc(g.tipo)}</span></div></div>
+        <p class="suave" style="margin:6px 0 0">Pagado el ${fechaCorta(g.fecha)}${g.metodo ? " · " + esc(g.metodo) : ""}${g.consumo != null ? " · " + Number(g.consumo).toLocaleString("es-MX") + (u ? " " + u : "") : ""}${g.comprobante === true ? " · Con comprobante" : g.comprobante === false ? " · Sin comprobante" : ""}</p>
+        ${g.alerta ? `<p style="margin:6px 0 0"><span class="etq mal">⚠ Consumo ${g.variacion != null ? "+" + Math.round(Number(g.variacion) * 100) + "% " : ""}sobre el promedio${g.promedio_previo != null ? " (" + Number(g.promedio_previo).toLocaleString("es-MX", { maximumFractionDigits: 1 }) + (u ? " " + u : "") + ")" : ""}</span></p>` : ""}
+      </article>`;
+    }).join("") || '<p class="vacio">Sin gastos con este filtro.</p>'}</div>`;
+
+  $("#fg-mes").onchange = (e) => { estado.filtroGastos.mes = e.target.value; irA("gastos"); };
+  $("#fg-cat").onchange = (e) => { estado.filtroGastos.categoria = e.target.value; irA("gastos"); };
+  $("#g-nuevo").onclick = () => modalGasto(null).catch(falla);
+  $("#contenido").querySelectorAll("[data-g]").forEach((a) => a.addEventListener("click", () => {
+    modalGasto(filas.find((x) => String(x.id) === a.dataset.g)).catch(falla);
+  }));
+}
+
+// Alta / edición / borrado de un gasto. g = fila de v_gastos (edición) o null (alta).
+async function modalGasto(g) {
+  const cat = await catalogosGastos();
+  const m = $("#modal");
+  const opt = (lista, sel) => lista.map((v) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(v)}</option>`).join("");
+  // En la vista, un gasto de un solo mes trae periodo_fin = periodo_inicio: en el formulario se deja vacío.
+  const finActual = g && g.periodo_fin !== g.periodo_inicio ? aMes(g.periodo_fin) : "";
+  const comp = g ? (g.comprobante === true ? "si" : g.comprobante === false ? "no" : "") : "";
+
+  m.innerHTML = `<form method="dialog" id="form-gasto">
+    <h2>${g ? "Editar gasto" : "Nuevo gasto"}</h2>
+    <label>Categoría <select id="g-categoria" required>
+      ${g ? "" : '<option value="">Elige…</option>'}${opt(cat.categorias.map((c) => c.nombre), g?.categoria)}</select></label>
+    <div class="dos-col">
+      <label>Fecha de pago <input type="date" id="g-fecha" value="${esc(g?.fecha || hoyISO())}" required></label>
+      <label>Monto total <input type="number" id="g-monto" min="0.01" step="0.01" inputmode="decimal" value="${g ? esc(g.monto) : ""}" required></label>
+      <label>Mes inicial <input type="month" id="g-ini" value="${esc(aMes(g?.periodo_inicio || primerDiaMesISO()))}" required></label>
+      <label>Mes final <input type="month" id="g-fin" value="${esc(finActual)}"></label>
+    </div>
+    <p class="suave" style="margin-top:4px">Deja el mes final vacío si el recibo es de un solo mes. Si cubre varios, el monto se reparte en partes iguales.</p>
+    <label id="g-medidor-lbl">Medidor <select id="g-medidor">
+      <option value="">General (sin medidor)</option>${opt(cat.medidores.map((x) => x.codigo), g?.medidor)}</select></label>
+    <label>Consumo <span id="g-unidad"></span> <input type="number" id="g-consumo" min="0" step="0.01" inputmode="decimal" value="${g?.consumo != null ? esc(g.consumo) : ""}" placeholder="Opcional"></label>
+    <label>Concepto <input id="g-concepto" maxlength="200" value="${esc(g?.concepto || "")}" placeholder="Opcional"></label>
+    <label>Proveedor <input id="g-proveedor" maxlength="120" value="${esc(g?.proveedor || "")}" placeholder="Opcional"></label>
+    <div class="dos-col">
+      <label>Método <select id="g-metodo"><option value="">—</option>${opt(estado.metodos, g?.metodo)}</select></label>
+      <label>Cuarto <select id="g-cuarto"><option value="">Ninguno</option>${opt(cat.cuartos, g?.cuarto)}</select></label>
+    </div>
+    <label>Comprobante <select id="g-comprobante">
+      <option value="" ${comp === "" ? "selected" : ""}>Sin capturar</option>
+      <option value="si" ${comp === "si" ? "selected" : ""}>Sí</option>
+      <option value="no" ${comp === "no" ? "selected" : ""}>No</option></select></label>
+    <div class="acciones">
+      <button class="btn primario" id="g-ok" type="submit">Guardar</button>
+      <button class="btn" type="button" id="g-cancel">Cancelar</button>
+      ${g ? '<button class="btn peligro" type="button" id="g-borrar">Borrar</button>' : ""}</div>
+  </form>`;
+  m.showModal();
+
+  // La categoría Luz exige medidor (regla de la base); aquí solo se marca el campo como obligatorio.
+  const ajustarCategoria = () => {
+    const c = $("#g-categoria").value;
+    $("#g-medidor").required = c === "Luz";
+    $("#g-medidor-lbl").firstChild.textContent = c === "Luz" ? "Medidor (obligatorio para Luz) " : "Medidor ";
+    const u = unidadConsumo(c);
+    $("#g-unidad").textContent = u ? `(${u})` : "";
+  };
+  $("#g-categoria").onchange = ajustarCategoria;
+  ajustarCategoria();
+  $("#g-cancel").onclick = () => m.close();
+
+  $("#form-gasto").onsubmit = async (e) => {
+    e.preventDefault();
+    const ini = $("#g-ini").value;
+    const fin = $("#g-fin").value;
+    // 'YYYY-MM' se compara bien como texto.
+    if (fin && fin < ini) return aviso("El mes final no puede ser anterior al mes inicial.", true);
+    const val = (id) => $(id).value.trim();
+    const reg = {
+      fecha: val("#g-fecha"),
+      categoria: val("#g-categoria"),
+      periodo_inicio: deMes(ini),
+      periodo_fin: fin && fin !== ini ? deMes(fin) : null,
+      medidor: val("#g-medidor") || null,
+      cuarto: val("#g-cuarto") || null,
+      monto: Number(val("#g-monto")),
+      metodo: val("#g-metodo") || null,
+      consumo: val("#g-consumo") === "" ? null : Number(val("#g-consumo")),
+      concepto: val("#g-concepto") || null,
+      proveedor: val("#g-proveedor") || null,
+      comprobante: val("#g-comprobante") === "" ? null : val("#g-comprobante") === "si",
+    };
+    const ok = $("#g-ok");
+    ok.disabled = true; // evita doble clic = doble registro
+    try {
+      // Aviso de posible duplicado (misma categoría, medidor y mes inicial): se avisa y el propietario decide.
+      const { data: dup, error: eDup } = await db.rpc("fn_gasto_duplicado", {
+        p_categoria: reg.categoria, p_medidor: reg.medidor, p_periodo_inicio: reg.periodo_inicio,
+      });
+      if (eDup) return falla(eDup);
+      if (dup != null && (!g || String(dup) !== String(g.id))) {
+        const que = `${reg.categoria}${reg.medidor ? " · medidor " + reg.medidor : ""} de ${mesAnio(reg.periodo_inicio)}`;
+        if (!confirm(`Ya hay un gasto de ${que}. ¿Guardar este de todos modos?`)) return;
+      }
+      const { data: res, error } = g
+        ? await db.from("gastos").update(reg).eq("id", g.id).select("id")
+        : await db.from("gastos").insert(reg).select("id");
+      if (error) return falla(error);
+      if (!res || !res.length) return aviso("La base no guardó el gasto (revisa tus permisos).", true);
+      m.close();
+      aviso(g ? "Gasto actualizado" : "Gasto registrado");
+      irA("gastos");
+    } finally {
+      ok.disabled = false;
+    }
+  };
+
+  const b = $("#g-borrar");
+  if (b) b.onclick = async () => {
+    if (!confirm(`¿Borrar el gasto de ${g.categoria} por ${dinero(g.monto)} (${fechaCorta(g.fecha)})? Quedará en la bitácora.`)) return;
+    b.disabled = true;
+    const { data: res, error } = await db.from("gastos").delete().eq("id", g.id).select("id");
+    b.disabled = false;
+    if (error) return falla(error);
+    if (!res || !res.length) return aviso("La base no borró el gasto (revisa tus permisos).", true);
+    m.close();
+    aviso("Gasto borrado");
+    irA("gastos");
   };
 }
 
