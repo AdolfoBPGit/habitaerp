@@ -366,6 +366,7 @@ async function detalleCuarto(c) {
   if (error) return falla(error);
   const m = $("#modal");
   const num = telefonoWA(c.telefono);
+  const ocupado = c.estado === "Activo" && !c.fin_estancia;
   m.innerHTML = `<h2>${esc(c.cuarto)} · ${esc(c.inquilino || "Vacío")}</h2>
     <div class="tarjeta" style="margin-top:10px">
       <div class="fila"><span class="suave">Renta base</span><b>${c.renta_base != null ? dinero(c.renta_base) : "—"}</b></div>
@@ -382,9 +383,12 @@ async function detalleCuarto(c) {
     </tbody></table>
     <div class="acciones">
       ${num ? `<a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/${num}">WhatsApp</a>` : ""}
+      ${ocupado ? `<button class="btn" id="det-cambio" type="button">Cambiar de cuarto</button>` : ""}
       <button class="btn" id="det-cerrar" type="button">Cerrar</button></div>`;
   m.showModal();
   $("#det-cerrar").onclick = () => m.close();
+  // Cuarto ocupado (inquilino activo que no ha salido): ofrece el cambio de cuarto (Fase 3).
+  if (ocupado) $("#det-cambio").onclick = () => modalCambioCuarto(c, "cuartos");
 }
 
 // ---------- 6c. Revisión ----------
@@ -1019,7 +1023,7 @@ function modalYaPagados(anio, cuartos) {
 //  · rpc registrar_salida: el monto del último mes es OBLIGATORIO (0 = ese mes no se cobra).
 //  · rpc cambiar_renta: solo propietario.
 //  · update a inquilinos (teléfono) y estancias (notas, depósito): ambos roles.
-// No hay "cambio de cuarto": es Fase 3 y no debe simularse con salida + alta (reiniciaría la antigüedad).
+//  · rpc cambiar_cuarto (Fase 3): ver modalCambioCuarto. Nunca se simula con salida + alta.
 
 // Texto → número o null (campos opcionales).
 const numONull = (v) => (String(v ?? "").trim() === "" ? null : Number(v));
@@ -1060,6 +1064,7 @@ async function vistaInquilinos() {
           <div class="acciones">
             <button class="btn" data-editar="${esc(e.estancia_id)}" type="button">Editar datos</button>
             ${esProp ? `<button class="btn" data-renta="${esc(c.cuarto)}" type="button">Cambiar renta</button>` : ""}
+            <button class="btn" data-cambio="${esc(c.cuarto)}" type="button">Cambiar de cuarto</button>
             <button class="btn peligro" data-salida="${esc(c.cuarto)}" type="button">Registrar salida</button></div></article>`;
       }).join("") || '<p class="vacio">Sin cuartos activos.</p>'}</div>`;
   } else {
@@ -1096,6 +1101,7 @@ async function vistaInquilinos() {
   const cuartoDe = (c) => cuartos.find((x) => x.cuarto === c);
   cont.querySelectorAll("[data-alta]").forEach((b) => b.addEventListener("click", () => modalAlta(cuartoDe(b.dataset.alta))));
   cont.querySelectorAll("[data-salida]").forEach((b) => b.addEventListener("click", () => modalSalida(cuartoDe(b.dataset.salida), vigentePor(b.dataset.salida))));
+  cont.querySelectorAll("[data-cambio]").forEach((b) => b.addEventListener("click", () => modalCambioCuarto(cuartoDe(b.dataset.cambio), "inquilinos")));
   cont.querySelectorAll("[data-renta]").forEach((b) => b.addEventListener("click", () => modalRenta(cuartoDe(b.dataset.renta), vigentePor(b.dataset.renta))));
   cont.querySelectorAll("[data-editar]").forEach((b) => b.addEventListener("click", () => modalEditarEstancia(estancias.find((e) => String(e.estancia_id) === b.dataset.editar))));
 }
@@ -1242,6 +1248,146 @@ function modalSalida(c, e) {
       <div class="acciones"><button class="btn primario" id="sa-fin" type="button">Listo</button></div>`;
     $("#sa-fin").onclick = () => m.close();
     irA("inquilinos");
+  };
+}
+
+// ---------- Cambio de cuarto (Fase 3 · propietario y administrador) ----------
+// rpc cambiar_cuarto mueve a la MISMA persona a un cuarto libre: cierra la estancia de origen (como una
+// salida, con su último mes = mes del cambio) y abre la de destino con su propia vigencia y primer cargo
+// (prorrateo sin recargo si el cambio no es día 1). Todo o nada: si algo falla, la base no cambia nada.
+// Sigue a la persona: depósito, antigüedad, historial y descuento aprobado de Pronto Pago.
+// NUNCA simular esto con salida + alta (reiniciaría la antigüedad).
+// Fuentes para el formulario: v_vigencia_actual (renta que tuvo el cuarto destino, solo como sugerencia) y
+// v_estancias 'Vigente' (un cuarto sin estancia vigente está libre). La base valida que esté libre y activo.
+// c = fila de v_vigencia_actual del cuarto de origen; tabRegreso = pestaña que se refresca al terminar.
+async function modalCambioCuarto(c, tabRegreso) {
+  const [va, ve] = await Promise.all([
+    db.from("v_vigencia_actual").select("*").order("cuarto"),
+    db.from("v_estancias").select("cuarto,inquilino,inicio,estado").eq("estado", "Vigente"),
+  ]);
+  if (va.error) return falla(va.error);
+  if (ve.error) return falla(ve.error);
+  const ocupados = new Set((ve.data || []).map((e) => e.cuarto));
+  const e = (ve.data || []).find((x) => x.cuarto === c.cuarto);
+  if (!e) return aviso(`${c.cuarto} no tiene un inquilino vigente.`, true);
+  const libres = (va.data || []).filter((x) => !ocupados.has(x.cuarto));
+  if (!libres.length) return aviso("No hay cuartos libres para hacer el cambio.", true);
+
+  const m = $("#modal");
+  m.innerHTML = `<form method="dialog" id="form-cc">
+    <h2>Cambiar de cuarto</h2>
+    <p class="suave">${esc(e.inquilino)} · ${esc(c.cuarto)} desde ${fechaCorta(e.inicio)} · renta mensual ${c.total != null ? dinero(c.total) : "—"}</p>
+    <div class="dos-col">
+      <label>Cuarto nuevo <select id="cc-destino" required>
+        ${libres.map((x) => `<option value="${esc(x.cuarto)}">${esc(x.cuarto)}${x.fin_estancia ? " (salió " + fechaCorta(x.fin_estancia) + ")" : ""}</option>`).join("")}</select></label>
+      <label>Fecha del cambio <input type="date" id="cc-fecha" value="${hoyISO()}" required></label>
+    </div>
+
+    <h3 style="margin-top:14px">Cuarto que deja (${esc(c.cuarto)})</h3>
+    <label>Monto a cobrar del último mes <input type="number" id="cc-ultimo" min="0" step="1" inputmode="decimal" required placeholder="Obligatorio (puede ser 0)"></label>
+    <div class="acciones" style="margin-top:6px">
+      ${c.total != null ? `<button class="btn" type="button" id="cc-completa">Renta completa (${dinero(c.total)})</button>` : ""}
+      <button class="btn" type="button" id="cc-cero">No cobrar ($0)</button></div>
+    <p class="suave" style="margin-top:6px" id="cc-nota-ultimo"></p>
+
+    <h3 style="margin-top:14px">Cuarto nuevo</h3>
+    <p class="suave">Renta propia del cuarto nuevo (no se copia la del anterior).</p>
+    <div class="dos-col">
+      <label>Renta base <input type="number" id="cc-renta" min="1" step="1" inputmode="decimal" required></label>
+      <label>Refrigerador <input type="number" id="cc-refri" min="0" step="1" inputmode="decimal" value="0"></label>
+      <label>Internet adicional <input type="number" id="cc-inter" min="0" step="1" inputmode="decimal" value="0"></label>
+    </div>
+    <div class="tarjeta" style="margin-top:10px"><b id="cc-preview">Primer cargo en el cuarto nuevo: —</b>
+      <p class="suave" id="cc-preview-nota" style="margin-top:4px"></p></div>
+    <label>Monto del primer mes (solo si quieres otro) <input type="number" id="cc-monto" min="0" step="1" inputmode="decimal" placeholder="Opcional: sustituye el calculado"></label>
+    <label>Notas <input id="cc-notas" maxlength="300" placeholder="Opcional"></label>
+    <p class="suave" style="margin-top:6px">Se conservan depósito, antigüedad e historial de Pronto Pago. En el mes del cambio Cobranza mostrará dos cargos de la misma persona (cuarto anterior y nuevo): es correcto.</p>
+    <div class="acciones">
+      <button class="btn primario" id="cc-ok" type="submit">Cambiar de cuarto</button>
+      <button class="btn" type="button" id="cc-cancel">Cancelar</button></div>
+  </form>`;
+  if (!m.open) m.showModal();
+  $("#cc-cancel").onclick = () => m.close();
+  const bc = $("#cc-completa");
+  if (bc) bc.onclick = () => { $("#cc-ultimo").value = c.total; };
+  $("#cc-cero").onclick = () => { $("#cc-ultimo").value = 0; };
+
+  // Sugerencia de renta: la última vigencia que tuvo el cuarto destino (si la hay). Se puede cambiar.
+  const sugerir = () => {
+    const d = libres.find((x) => x.cuarto === $("#cc-destino").value) || {};
+    $("#cc-renta").value = d.renta_base != null ? d.renta_base : "";
+    $("#cc-refri").value = d.refrigerador != null ? d.refrigerador : 0;
+    $("#cc-inter").value = d.internet_adicional != null ? d.internet_adicional : 0;
+  };
+  // Texto informativo: el último mes en el cuarto de origen es el mes de la fecha del cambio (regla de la base).
+  const notaUltimo = () => {
+    const f = $("#cc-fecha").value;
+    $("#cc-nota-ultimo").textContent = f
+      ? `Es el cargo de ${mesAnio(f.slice(0, 7) + "-01")} en ${c.cuarto}. Con $0 ese mes no se cobra ahí. Los cargos pendientes posteriores de ${c.cuarto} se eliminan.`
+      : "";
+  };
+
+  // Vista previa del primer cargo en el cuarto nuevo: la calcula la base con fn_prorrateo_ingreso
+  // (p_total = renta + refrigerador + internet del cuarto nuevo). No se calcula en JavaScript.
+  const total = () => (Number($("#cc-renta").value) || 0) + (Number($("#cc-refri").value) || 0) + (Number($("#cc-inter").value) || 0);
+  let tPrev, nPrev = 0;
+  const previa = () => {
+    clearTimeout(tPrev);
+    tPrev = setTimeout(async () => {
+      const f = $("#cc-fecha").value, override = $("#cc-monto").value, t = total();
+      const out = $("#cc-preview"), nota = $("#cc-preview-nota");
+      if (!f || !(t > 0)) { out.textContent = "Primer cargo en el cuarto nuevo: —"; nota.textContent = "Captura la fecha y la renta del cuarto nuevo."; return; }
+      const mesTxt = mesAnio(f.slice(0, 7) + "-01");
+      if (override !== "") { out.textContent = `Primer cargo en el cuarto nuevo (${mesTxt}): ${dinero(override)}`; nota.textContent = "Monto capturado a mano."; return; }
+      const n = ++nPrev; // descarta respuestas viejas
+      const { data, error } = await db.rpc("fn_prorrateo_ingreso", { p_total: t, p_inicio: f });
+      if (n !== nPrev) return;
+      if (error) { out.textContent = "Primer cargo en el cuarto nuevo: —"; nota.textContent = error.message; return; }
+      out.textContent = `Primer cargo en el cuarto nuevo (${mesTxt}): ${dinero(data)}`;
+      nota.textContent = Number(data) !== t ? `Prorrateo de los días que quedan del mes, sin recargo (renta mensual ${dinero(t)}).` : "Renta completa del mes.";
+    }, 300);
+  };
+  $("#cc-destino").addEventListener("change", () => { sugerir(); previa(); });
+  $("#cc-fecha").addEventListener("input", () => { notaUltimo(); previa(); });
+  ["#cc-renta", "#cc-refri", "#cc-inter", "#cc-monto"].forEach((id) => $(id).addEventListener("input", previa));
+  sugerir(); notaUltimo(); previa();
+
+  $("#form-cc").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const ultimo = $("#cc-ultimo").value;
+    if (ultimo === "") return aviso("Indica el monto a cobrar del último mes en el cuarto que deja (puede ser 0).", true);
+    const args = {
+      p_cuarto_origen: c.cuarto,
+      p_cuarto_destino: $("#cc-destino").value,
+      p_fecha_cambio: $("#cc-fecha").value,
+      p_monto_ultimo_mes: Number(ultimo),
+      p_renta_base: Number($("#cc-renta").value),
+      p_refrigerador: numONull($("#cc-refri").value) ?? 0,
+      p_internet_adicional: numONull($("#cc-inter").value) ?? 0,
+      p_monto_primer_mes: numONull($("#cc-monto").value),
+      p_notas: $("#cc-notas").value.trim() || null,
+    };
+    const mesTxt = mesAnio(args.p_fecha_cambio.slice(0, 7) + "-01");
+    if (!confirm(`¿Cambiar a ${e.inquilino} de ${c.cuarto} a ${args.p_cuarto_destino} el ${fechaCorta(args.p_fecha_cambio)}?\n\n` +
+      `${c.cuarto} · ${mesTxt}: ${args.p_monto_ultimo_mes === 0 ? "no se cobra" : "se cobra " + dinero(args.p_monto_ultimo_mes)}.\n` +
+      `${$("#cc-preview").textContent}.`)) return;
+    const ok = $("#cc-ok");
+    ok.disabled = true; // evita doble envío
+    const { data: r, error } = await db.rpc("cambiar_cuarto", args);
+    ok.disabled = false;
+    if (error) return falla(error);
+    // Resultado. Si el último mes del cuarto anterior ya estaba pagado, la base no lo toca y NO genera
+    // saldo a favor: el ajuste es manual (p. ej. bajar el primer cargo del cuarto nuevo).
+    m.innerHTML = `<h2>Cambio registrado</h2>
+      <p class="suave">${esc(e.inquilino)}: ${esc(c.cuarto)} → ${esc(args.p_cuarto_destino)}</p>
+      <div class="tarjeta" style="margin-top:10px">
+        <div class="fila"><span class="suave">Último mes cobrado en ${esc(c.cuarto)}</span><b>${r.ultimo_mes_cobrado_origen ? mesAnio(r.ultimo_mes_cobrado_origen) : "—"}</b></div>
+        <div class="fila"><span class="suave">Cargos pendientes eliminados</span><b>${esc(r.cargos_eliminados ?? 0)}</b></div>
+        <div class="fila"><span class="suave">Primer cargo en ${esc(args.p_cuarto_destino)}</span><b>${r.primer_mes ? mesAnio(r.primer_mes) + " · " : ""}${dinero(r.monto_primer_cargo)}</b></div></div>
+      ${r.ultimo_mes_ya_pagado ? `<p style="margin-top:10px"><span class="etq aviso">Aviso</span> El cargo de ${esc(c.cuarto)} de ese mes <b>ya estaba pagado completo</b> y no se modificó. No hay saldos a favor: si corresponde, ajusta a mano (por ejemplo, bajando el primer cargo del cuarto nuevo).</p>` : ""}
+      <div class="acciones"><button class="btn primario" id="cc-fin" type="button">Listo</button></div>`;
+    $("#cc-fin").onclick = () => m.close();
+    irA(tabRegreso);
   };
 }
 
