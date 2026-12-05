@@ -100,7 +100,7 @@ window.AYUDA = {
     },
     {
      "tipo": "li",
-     "texto": "Si el inquilino no tiene un teléfono válido, la app avisa. Corrígelo en Cuartos."
+     "texto": "Si el inquilino no tiene un teléfono válido, la app avisa. Corrígelo en Más › Inquilinos › Editar datos."
     },
     {
      "tipo": "li",
@@ -150,7 +150,7 @@ window.AYUDA = {
     },
     {
      "tipo": "li",
-     "texto": "Puedes corregir el teléfono (10 dígitos), las notas y el depósito de un inquilino."
+     "texto": "El teléfono (10 dígitos), las notas y el depósito de un inquilino se corrigen en Más › Inquilinos › Editar datos."
     },
     {
      "tipo": "li",
