@@ -16,7 +16,7 @@
      2. Utilidades             5. Registrar pago
      3. Sesión y navegación    6. Pagos · Cuartos · Revisión
                                7. Menú "Más" · Gastos · Consumo · Cierre de mes · Pronto Pago
-                                  · Inquilinos y estancias · Gráficas (Fase 2)
+                                  · Inquilinos y estancias · Gráficas · Respaldo (Fase 2)
    ===================================================================== */
 
 // ---------- 1. Conexión y estado ----------
@@ -44,6 +44,8 @@ estado.ppAnioDef = null; // año que la base evalúa por omisión (se guarda la 
 estado.inq = { vista: "cuartos", filtro: "Vigente", q: "" };
 // Gráficas: definiciones de las gráficas en pantalla (se vuelven a dibujar al cambiar el ancho).
 estado.graficas = [];
+// Respaldo: true si la base indica que toca respaldar (ultimo_respaldo.recordar; solo propietario).
+estado.recordarRespaldo = false;
 
 // ---------- 2. Utilidades ----------
 // esc(): convierte caracteres especiales a texto seguro. SE USA EN TODO dato que viene de la base
@@ -133,6 +135,7 @@ async function entrarApp() {
   const { data: mp } = await db.from("metodos_pago").select("nombre").order("nombre");
   estado.metodos = (mp || []).map((m) => m.nombre);
   irA(estado.tab);
+  revisarRespaldo(); // recordatorio de respaldo (solo propietario); no bloquea la entrada
 }
 $("#form-login").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -153,7 +156,7 @@ function irA(tab) {
   const PRINCIPALES = ["cobranza", "pagos", "cuartos", "revision"];
   const marcada = PRINCIPALES.includes(tab) ? tab : "mas";
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("activa", b.dataset.tab === marcada));
-  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas };
+  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo };
   $("#contenido").innerHTML = '<p class="vacio">Cargando…</p>';
   vistas[tab]().catch(falla);
 }
@@ -423,6 +426,7 @@ const MODULOS = [
   { tab: "cierres", ico: "🔒", titulo: "Cierre de mes", desc: "Cerrar y reabrir meses; foto financiera del cierre", soloPropietario: true },
   // Inquilinos: alta, salida y edición para ambos roles; cambio de renta solo propietario (se oculta el botón).
   { tab: "inquilinos", ico: "👤", titulo: "Inquilinos", desc: "Alta, salida, cambio de renta e historial de estancias", soloPropietario: false },
+  { tab: "respaldo", ico: "💾", titulo: "Respaldo", desc: "Descargar toda la información (JSON y Excel)", soloPropietario: true },
   // Gráficas: ambos roles; el administrador solo ve ocupación y cobranza.
   { tab: "graficas", ico: "📊", titulo: "Gráficas", desc: "Ingresos, ocupación, cobranza, luz y gastos (12 meses)", soloPropietario: false },
   // Pronto Pago: lo ven ambos roles; confirmar y retirar solo el propietario (se ocultan los botones).
@@ -430,12 +434,16 @@ const MODULOS = [
 ];
 async function vistaMas() {
   const visibles = MODULOS.filter((m) => !m.soloPropietario || estado.rol === "propietario");
-  $("#contenido").innerHTML = visibles.length
+  const recordatorio = estado.recordarRespaldo
+    ? `<div class="tarjeta" style="border-color: var(--ambar)"><span class="etq aviso">Recordatorio</span>
+        <p style="margin:6px 0 0">Hace más de un mes que no descargas un respaldo (o nunca lo has hecho).</p>
+        <div class="acciones"><button class="btn primario" data-mod="respaldo" type="button">💾 Respaldar ahora</button></div></div>` : "";
+  $("#contenido").innerHTML = recordatorio + (visibles.length
     ? `<div class="lista">${visibles.map((m) => `
         <button class="tarjeta menu-item" data-mod="${m.tab}" type="button">
           <span><strong>${m.ico} ${esc(m.titulo)}</strong><br><span class="suave">${esc(m.desc)}</span></span>
-          <span class="suave">›</span></button>`).join("")}</div>`
-    : '<p class="vacio">Por ahora no hay más módulos para tu rol.</p>';
+          <span class="suave">${m.tab === "respaldo" && estado.recordarRespaldo ? '<span class="etq aviso">Pendiente</span> ' : ""}›</span></button>`).join("")}</div>`
+    : '<p class="vacio">Por ahora no hay más módulos para tu rol.</p>');
   $("#contenido").querySelectorAll("[data-mod]").forEach((b) => b.addEventListener("click", () => irA(b.dataset.mod)));
 }
 
@@ -1607,6 +1615,141 @@ async function vistaGraficas() {
   $("#contenido").innerHTML = `<p class="suave">Últimos 12 meses: ${mesAnio(meses[0])} – ${mesAnio(meses[meses.length - 1])}. Toca un mes para ver sus valores.</p>
     ${gs.map(tarjetaGrafica).join("")}`;
   dibujarGraficas();
+}
+
+// ---------- 7h. Respaldo (solo propietario) ----------
+// Fuentes:
+//  · rpc ultimo_respaldo() → {fecha, dias, recordar}. recordar lo decide la base (nunca se respaldó o pasaron
+//    los días del parámetro dias_recordatorio_respaldo). Al administrador siempre le llega false.
+//  · rpc exportar_respaldo() → JSON con una clave por tabla + generado_en. La base deja registro de cada
+//    exportación (así se reinicia el recordatorio).
+// Una sola llamada alimenta DOS descargas:
+//  · respaldo_AAAA-MM-DD.json: el que sirve para RESTAURAR.
+//  · respaldo_AAAA-MM-DD.xlsx: una hoja por tabla, para abrir y consultar (no sirve para restaurar). Se arma
+//    en el navegador con SheetJS desde CDN con versión fija e integridad (SRI); si no carga, queda el JSON.
+// Los archivos tienen datos personales: se guardan en el dispositivo, NUNCA en el repositorio.
+
+const SHEETJS = {
+  src: "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js",
+  integrity: "sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw",
+};
+// Carga SheetJS solo cuando se necesita (es pesado). El navegador rechaza el archivo si no coincide el hash.
+function cargarSheetJS() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  return new Promise((ok, ko) => {
+    const s = document.createElement("script");
+    s.src = SHEETJS.src;
+    s.integrity = SHEETJS.integrity;
+    s.crossOrigin = "anonymous";
+    s.onload = () => (window.XLSX ? ok(window.XLSX) : ko(new Error("La librería de Excel no se inicializó.")));
+    s.onerror = () => { s.remove(); ko(new Error("No se pudo cargar la librería de Excel (¿sin conexión?).")); };
+    document.head.append(s);
+  });
+}
+
+// Descarga un Blob con un nombre de archivo y devuelve su URL (para dejar también un enlace visible).
+function descargarArchivo(blob, nombre) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = nombre;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000); // el enlace sirve 10 minutos
+  return url;
+}
+
+// Consulta si toca respaldar y marca la pestaña "Más" con un punto. Solo para el propietario.
+async function revisarRespaldo() {
+  if (estado.rol !== "propietario") return;
+  const { data, error } = await db.rpc("ultimo_respaldo");
+  if (error) return; // el recordatorio no debe estorbar si falla
+  estado.recordarRespaldo = !!data?.recordar;
+  marcarRecordatorio();
+  if (estado.recordarRespaldo) aviso("💾 Toca descargar el respaldo mensual (Más → Respaldo)");
+}
+function marcarRecordatorio() {
+  const b = document.querySelector('.tabs [data-tab="mas"]');
+  if (b) b.classList.toggle("punto", estado.recordarRespaldo);
+}
+
+async function vistaRespaldo() {
+  if (estado.rol !== "propietario") {
+    $("#contenido").innerHTML = '<p class="vacio">El respaldo solo lo descarga el propietario.</p>';
+    return;
+  }
+  const { data: u, error } = await db.rpc("ultimo_respaldo");
+  if (error) throw error;
+  estado.recordarRespaldo = !!u?.recordar;
+  marcarRecordatorio();
+
+  const estadoTxt = (x) => x?.fecha
+    ? `Último respaldo: <b>${fechaHora(x.fecha)}</b> (hace ${esc(x.dias)} día(s)).`
+    : "Todavía no se ha descargado ningún respaldo.";
+  $("#contenido").innerHTML = `
+    <div class="tarjeta" id="rp-estado" style="${u?.recordar ? "border-color: var(--ambar)" : ""}">
+      ${u?.recordar ? '<span class="etq aviso">Toca respaldar</span>' : '<span class="etq ok">Al día</span>'}
+      <p style="margin:6px 0 0" id="rp-texto">${estadoTxt(u)}</p></div>
+    <div class="tarjeta" style="margin-top:12px">
+      <h3>Qué se descarga</h3>
+      <p class="suave" style="margin-top:6px">Toda la información de la base, en dos archivos:</p>
+      <p style="margin:6px 0 0">📄 <b>respaldo_${hoyISO()}.json</b> — el que sirve para <b>restaurar</b>.</p>
+      <p style="margin:4px 0 0">📊 <b>respaldo_${hoyISO()}.xlsx</b> — una hoja por tabla, para abrir y consultar.</p>
+      <p class="suave" style="margin-top:8px">⚠ Contienen datos personales de los inquilinos. Guárdalos en un lugar privado
+        (tu computadora, una USB o tu nube personal) y nunca los subas a GitHub ni los compartas.</p>
+      <div class="acciones"><button class="btn primario" id="rp-ir" type="button">💾 Descargar respaldo</button></div>
+      <div id="rp-res" role="status"></div></div>`;
+
+  $("#rp-ir").onclick = async () => {
+    const b = $("#rp-ir"), res = $("#rp-res");
+    b.disabled = true;
+    res.innerHTML = '<p class="suave" style="margin-top:8px">Generando respaldo…</p>';
+    try {
+      const { data, error: e } = await db.rpc("exportar_respaldo");
+      if (e) return falla(e);
+      const fecha = hoyISO();
+      // 1) JSON (para restaurar): tal cual lo entrega la base.
+      const urlJson = descargarArchivo(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), `respaldo_${fecha}.json`);
+      const tablas = Object.keys(data || {}).filter((k) => Array.isArray(data[k]));
+      const filas = tablas.reduce((a, k) => a + data[k].length, 0);
+      let enlaces = `<a class="btn" href="${urlJson}" download="respaldo_${fecha}.json">📄 JSON</a>`;
+      let notaExcel = "";
+      // 2) Excel (para consultar): una hoja por tabla + hoja "info". Si SheetJS no carga, se avisa y queda el JSON.
+      try {
+        const XLSX = await cargarSheetJS();
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Respaldo HabitaERP"], ["Generado en", String(data.generado_en || "")],
+          ["Uso", "Solo consulta. Para restaurar se usa el archivo .json"]]), "info");
+        tablas.forEach((k) => {
+          // Valores anidados (si los hubiera) se guardan como texto JSON para que no salgan como [object Object].
+          const rows = data[k].map((r) => Object.fromEntries(Object.entries(r).map(([c, v]) => [c, v !== null && typeof v === "object" ? JSON.stringify(v) : v])));
+          XLSX.utils.book_append_sheet(wb, rows.length ? XLSX.utils.json_to_sheet(rows) : XLSX.utils.aoa_to_sheet([["(sin registros)"]]), k.slice(0, 31));
+        });
+        const bin = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+        const urlXlsx = descargarArchivo(new Blob([bin], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `respaldo_${fecha}.xlsx`);
+        enlaces += ` <a class="btn" href="${urlXlsx}" download="respaldo_${fecha}.xlsx">📊 Excel</a>`;
+      } catch (ex) {
+        console.error(ex);
+        notaExcel = `<p style="margin-top:8px"><span class="etq aviso">Aviso</span> Se descargó el JSON, pero el Excel no se pudo generar: ${esc(ex.message)}</p>`;
+      }
+      res.innerHTML = `<p style="margin-top:10px"><span class="etq ok">Listo</span> ${tablas.length} tablas · ${filas} registros.</p>
+        ${notaExcel}
+        <p class="suave" style="margin-top:6px">Si tu navegador no descargó algún archivo, tócalo aquí:</p>
+        <div class="acciones">${enlaces}</div>`;
+      aviso("Respaldo descargado");
+      // La base registró la exportación: se actualiza el estado y se quita el recordatorio.
+      const { data: u2 } = await db.rpc("ultimo_respaldo");
+      estado.recordarRespaldo = !!u2?.recordar;
+      marcarRecordatorio();
+      $("#rp-texto").innerHTML = estadoTxt(u2 || { fecha: new Date().toISOString(), dias: 0 });
+      $("#rp-estado").style.borderColor = "";
+      $("#rp-estado .etq").className = "etq ok";
+      $("#rp-estado .etq").textContent = "Al día";
+    } finally {
+      b.disabled = false;
+    }
+  };
 }
 
 iniciar();

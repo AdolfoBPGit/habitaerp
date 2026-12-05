@@ -29,6 +29,10 @@ h1, h2, h3 { margin: 0; }
 .tabs button { background: none; border: 0; padding: 8px 4px; font-size: .75rem; color: var(--suave); cursor: pointer; }
 .tabs button span { display: block; font-size: 1.25rem; }
 .tabs button.activa { color: var(--verde); font-weight: 600; }
+/* Punto de aviso en una pestaña (p. ej. "Más" cuando toca respaldar) */
+.tabs button { position: relative; }
+.tabs button.punto::after { content: ""; position: absolute; top: 6px; left: calc(50% + 10px); width: 9px; height: 9px;
+  border-radius: 50%; background: var(--ambar); border: 2px solid var(--card); }
 
 .tarjeta { background: var(--card); border: 1px solid var(--borde); border-radius: 12px; padding: 14px; box-shadow: var(--sombra); }
 .lista { display: grid; gap: 10px; margin-top: 12px; }
