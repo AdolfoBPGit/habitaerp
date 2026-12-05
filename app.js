@@ -146,6 +146,11 @@ async function vistaCobranza() {
   const totalVenc = vencido.reduce((s, f) => s + Number(f.total_a_cobrar), 0);
   const totalGracia = filas.filter((f) => f.estado !== "Vencido").reduce((s, f) => s + Number(f.total_a_cobrar), 0);
   const pct = r?.pct_cobranza != null ? Math.round(r.pct_cobranza * 100) : null;
+  // Relevo en el mismo mes: un cuarto puede traer dos cargos del mismo periodo (uno por inquilino).
+  // Se cuentan las filas por cuarto+periodo solo para mostrar el teléfono y distinguirlas; el cargo
+  // se identifica SIEMPRE por pago_id.
+  const porCuartoMes = {};
+  filas.forEach((f) => { const k = f.cuarto + "|" + f.periodo; porCuartoMes[k] = (porCuartoMes[k] || 0) + 1; });
 
   let html = `<div class="kpis">
     <div class="kpi"><small>Vencido</small><b>${dinero(totalVenc)}</b><small>${vencido.length} cuarto(s)</small></div>
@@ -164,22 +169,24 @@ async function vistaCobranza() {
       const vence = f.estado === "Vencido"
         ? `Próximo recargo en ${f.proximo_recargo_en_dias} día(s)`
         : `Le quedan ${f.proximo_recargo_en_dias} día(s) de gracia`;
+      const relevo = porCuartoMes[f.cuarto + "|" + f.periodo] > 1;
       return `<article class="tarjeta">
         <div class="fila"><div><strong>${esc(f.cuarto)}</strong> · ${esc(f.inquilino)}<br>
+          ${relevo ? `<span class="suave">Tel. ${esc(f.telefono || "—")} · Relevo: otro cargo del mismo mes</span><br>` : ""}
           <span class="suave">${mesAnio(f.periodo)} · ${f.dias} días</span></div>
           <div class="monto">${dinero(f.total_a_cobrar)}</div></div>
         <div class="fila"><span class="etq ${f.estado === "Vencido" ? "mal" : "aviso"}">${esc(f.estado)}</span>
           <span class="suave">${Number(f.recargo) > 0 ? "Recargo " + dinero(f.recargo) + " · " : ""}${vence}</span></div>
         <div class="acciones">
-          <button class="btn primario" data-pagar="${esc(f.cuarto)}|${esc(f.periodo)}">Registrar pago</button>
+          <button class="btn primario" data-pagar="${esc(f.pago_id)}">Registrar pago</button>
           ${wa ? `<a class="btn wa" href="${wa}" target="_blank" rel="noopener">WhatsApp</a>` : '<span class="suave">Sin teléfono</span>'}
         </div></article>`;
     }).join("") + "</div>";
   }
   $("#contenido").innerHTML = html;
   $("#contenido").querySelectorAll("[data-pagar]").forEach((b) => b.addEventListener("click", () => {
-    const [cuarto, periodo] = b.dataset.pagar.split("|");
-    const f = filas.find((x) => x.cuarto === cuarto && x.periodo === periodo);
+    // El cargo se busca por pago_id (no por cuarto+periodo: con relevo habría dos).
+    const f = filas.find((x) => String(x.pago_id) === b.dataset.pagar);
     modalPago(f);
   }));
 }
@@ -190,6 +197,7 @@ async function vistaCobranza() {
 //  2) rechaza fechas futuras,
 //  3) FIJA el recargo y el descuento según la FECHA DE PAGO capturada (como "congelar" la fila en el Excel),
 //  4) rechaza cambios en meses cerrados. Si algo falla, el mensaje de la base se muestra tal cual.
+// f.pago_id identifica el cargo exacto: se envía siempre como p_pago_id (relevo en el mismo mes).
 function modalPago(f) {
   const m = $("#modal");
   const opciones = estado.metodos.map((n) => `<option>${esc(n)}</option>`).join("");
@@ -213,6 +221,7 @@ function modalPago(f) {
     ok.disabled = true; // evita doble clic = doble registro
     const { error } = await db.rpc("registrar_pago", {
       p_cuarto: f.cuarto, p_periodo: f.periodo, p_fecha: $("#pago-fecha").value, p_metodo: $("#pago-metodo").value,
+      p_pago_id: f.pago_id,
     });
     ok.disabled = false;
     if (error) return falla(error);
@@ -240,6 +249,17 @@ async function vistaPagos() {
   const q = estado.filtroPagos.cuarto.trim().toLowerCase();
   if (q) filas = filas.filter((f) => f.cuarto.toLowerCase().includes(q) || String(f.inquilino_nombre).toLowerCase().includes(q));
   const pagado = filas.filter((f) => f.estado === "Pagado").reduce((s, f) => s + Number(f.total_actual), 0);
+  // Relevo en el mismo mes: si un cuarto tiene dos cargos en el periodo, se muestran por separado con
+  // nombre y teléfono. v_pagos no trae teléfono: se toma de v_estancias por estancia_id.
+  const porCuarto = {};
+  filas.forEach((f) => { porCuarto[f.cuarto] = (porCuarto[f.cuarto] || 0) + 1; });
+  const idsRelevo = [...new Set(filas.filter((f) => porCuarto[f.cuarto] > 1 && f.estancia_id != null).map((f) => f.estancia_id))];
+  const telPorEstancia = {};
+  if (idsRelevo.length) {
+    const { data: est, error: e2 } = await db.from("v_estancias").select("estancia_id,telefono").in("estancia_id", idsRelevo);
+    if (e2) throw e2;
+    (est || []).forEach((x) => { telPorEstancia[x.estancia_id] = x.telefono; });
+  }
 
   $("#contenido").innerHTML = `
     <div class="filtros">
@@ -249,13 +269,15 @@ async function vistaPagos() {
     <p class="suave" style="margin-top:10px">${filas.length} cuarto(s) · cobrado ${dinero(pagado)}</p>
     <div class="lista">${filas.map((f) => {
       const pend = f.estado === "Debe";
+      const relevo = porCuarto[f.cuarto] > 1;
       const tag = f.cerrado ? '<span class="etq info">🔒 Cerrado</span>' : pend ? '<span class="etq mal">Debe</span>' : '<span class="etq ok">Pagado</span>';
       return `<article class="tarjeta">
         <div class="fila"><div><strong>${esc(f.cuarto)}</strong> · ${esc(f.inquilino_nombre)}<br>
+          ${relevo ? `<span class="suave">Tel. ${esc(telPorEstancia[f.estancia_id] || "—")} · Relevo: otro cargo del mismo mes</span><br>` : ""}
           <span class="suave">${pend ? "Sin pago · " + f.dias + " días" : "Pagó el " + fechaCorta(f.fecha_pago) + " · " + esc(f.metodo || "")}</span></div>
           <div style="text-align:right"><div class="monto">${dinero(f.total_actual)}</div>${tag}</div></div>
         ${Number(f.recargo_actual) > 0 || Number(f.descuento_actual) > 0 ? `<p class="suave" style="margin:6px 0 0">Renta ${dinero(f.renta)}${Number(f.recargo_actual) > 0 ? " + recargo " + dinero(f.recargo_actual) : ""}${Number(f.descuento_actual) > 0 ? " − descuento " + dinero(f.descuento_actual) : ""}</p>` : ""}
-        ${pend ? `<div class="acciones"><button class="btn primario" data-pg="${esc(f.cuarto)}">Registrar pago</button></div>` : ""}
+        ${pend ? `<div class="acciones"><button class="btn primario" data-pg="${esc(f.id)}">Registrar pago</button></div>` : ""}
       </article>`;
     }).join("") || '<p class="vacio">Sin registros.</p>'}</div>`;
 
@@ -266,8 +288,9 @@ async function vistaPagos() {
     vistaPagos._t = setTimeout(() => irA("pagos"), 350);
   };
   $("#contenido").querySelectorAll("[data-pg]").forEach((b) => b.addEventListener("click", () => {
-    const f = filas.find((x) => x.cuarto === b.dataset.pg);
-    modalPago({ cuarto: f.cuarto, inquilino: f.inquilino_nombre, periodo: f.periodo, total_a_cobrar: f.total_actual });
+    // En v_pagos el identificador del cargo es la columna id (= pago_id).
+    const f = filas.find((x) => String(x.id) === b.dataset.pg);
+    modalPago({ pago_id: f.id, cuarto: f.cuarto, inquilino: f.inquilino_nombre, periodo: f.periodo, total_a_cobrar: f.total_actual });
   }));
 }
 
@@ -291,7 +314,7 @@ async function vistaCuartos() {
     <div class="lista">${filas.map((c) => `
       <article class="tarjeta" data-c="${esc(c.cuarto)}" style="cursor:pointer">
         <div class="fila"><div><strong>${esc(c.cuarto)}</strong> · ${esc(c.inquilino || "Vacío")}<br>
-          <span class="suave">Medidor ${esc(c.medidor || "—")}${c.inicio_estancia ? " · desde " + fechaCorta(c.inicio_estancia) : ""}</span></div>
+          <span class="suave">Medidor ${esc(c.medidor || "—")}${c.inicio_estancia ? " · desde " + fechaCorta(c.inicio_estancia) : ""}${c.fin_estancia ? " · Salió el " + fechaCorta(c.fin_estancia) : ""}</span></div>
           <div style="text-align:right"><div class="monto">${c.total != null ? dinero(c.total) : "—"}</div>
           <span class="etq ${c.estado === "Activo" ? "ok" : "aviso"}">${c.estado === "Activo" ? "Ocupado" : "Vacío"}</span></div></div>
       </article>`).join("") || '<p class="vacio">Sin resultados.</p>'}</div>`;
@@ -317,6 +340,7 @@ async function detalleCuarto(c) {
       <div class="fila"><span class="suave">Total mensual</span><b>${c.total != null ? dinero(c.total) : "—"}</b></div>
       <div class="fila"><span class="suave">Depósito</span><b>${c.deposito != null ? dinero(c.deposito) : "No registrado"}</b></div>
       <div class="fila"><span class="suave">Teléfono</span><b>${esc(c.telefono || "—")}</b></div>
+      ${c.fin_estancia ? `<div class="fila"><span class="suave">Estancia</span><b>Salió el ${fechaCorta(c.fin_estancia)}</b></div>` : ""}
     </div>
     <h3 style="margin-top:14px">Historial de pagos</h3>
     <table><thead><tr><th>Mes</th><th>Pagó</th><th class="num">Total</th></tr></thead><tbody>
