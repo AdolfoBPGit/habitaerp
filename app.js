@@ -15,7 +15,7 @@
      1. Conexión y estado      4. Cobranza del día
      2. Utilidades             5. Registrar pago
      3. Sesión y navegación    6. Pagos · Cuartos · Revisión
-                               7. Menú "Más" · Gastos · Consumo · Cierre de mes (Fase 2)
+                               7. Menú "Más" · Gastos · Consumo · Cierre de mes · Pronto Pago (Fase 2)
    ===================================================================== */
 
 // ---------- 1. Conexión y estado ----------
@@ -36,6 +36,9 @@ estado.filtroGastos = { mes: null, categoria: "" };
 estado.catGastos = null; // { categorias: [{nombre, tipo}], medidores: [{codigo, edificio}], cuartos: [codigo] }
 // Consumo (solo propietario): categoría elegida en el selector.
 estado.filtroConsumo = { categoria: "Luz" };
+// Pronto Pago: año del descuento elegido (null = el que decide la base: el próximo enero).
+estado.ppAnio = null;
+estado.ppAnioDef = null; // año que la base evalúa por omisión (se guarda la primera vez para el selector)
 
 // ---------- 2. Utilidades ----------
 // esc(): convierte caracteres especiales a texto seguro. SE USA EN TODO dato que viene de la base
@@ -145,7 +148,7 @@ function irA(tab) {
   const PRINCIPALES = ["cobranza", "pagos", "cuartos", "revision"];
   const marcada = PRINCIPALES.includes(tab) ? tab : "mas";
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("activa", b.dataset.tab === marcada));
-  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres };
+  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago };
   $("#contenido").innerHTML = '<p class="vacio">Cargando…</p>';
   vistas[tab]().catch(falla);
 }
@@ -410,6 +413,8 @@ const MODULOS = [
   { tab: "gastos", ico: "🧾", titulo: "Gastos", desc: "Recibos de luz, agua, internet y otros gastos", soloPropietario: true },
   { tab: "consumo", ico: "⚡", titulo: "Consumo", desc: "Luz por medidor, agua e internet: costo y variación", soloPropietario: true },
   { tab: "cierres", ico: "🔒", titulo: "Cierre de mes", desc: "Cerrar y reabrir meses; foto financiera del cierre", soloPropietario: true },
+  // Pronto Pago: lo ven ambos roles; confirmar y retirar solo el propietario (se ocultan los botones).
+  { tab: "prontopago", ico: "🏅", titulo: "Pronto Pago", desc: "Descuento de enero: quién lo gana y confirmar la lista", soloPropietario: false },
 ];
 async function vistaMas() {
   const visibles = MODULOS.filter((m) => !m.soloPropietario || estado.rol === "propietario");
@@ -859,6 +864,123 @@ function modalFotoCierre(x, foto, hoy) {
     <div class="acciones"><button class="btn" id="foto-cerrar" type="button">Regresar</button></div>`;
   m.showModal();
   $("#foto-cerrar").onclick = () => m.close();
+}
+
+// ---------- 7e. Pronto Pago ----------
+// Fuentes (todo lo calcula la base; la app no evalúa puntualidad ni antigüedad):
+//  · rpc fn_pronto_pago_resumen(p_anio) → [{anio, elegibles, perdieron, incompletos, no_aplica,
+//    monto_confirmado, monto_potencial, aprobados, monto_aprobado}]. Sin p_anio evalúa el próximo enero.
+//  · rpc fn_pronto_pago_panel(p_anio) → una fila por cuarto: estado (Elegible / Perdió / Incompleto /
+//    No aplica (antigüedad)), meses (12 símbolos), conteos, descuento y si ya está aprobado.
+// Reglas: el descuento NO se aplica solo; el propietario confirma la lista (aprobar_pronto_pago aprueba a
+// todos los Elegibles) y puede retirar uno (retirar_pronto_pago) mientras su enero no se cobre con descuento.
+// Si se vuelve a confirmar, los Elegibles retirados regresan. El administrador solo consulta.
+
+// Significado de cada símbolo de la columna meses (lo genera la base).
+const SIMBOLOS_PP = {
+  "✔": ["ok", "a tiempo"], "✘": ["mal", "tarde"], "?": ["aviso", "sin registro"],
+  "…": ["info", "pendiente a tiempo"], "·": ["", "futuro"], "—": ["", "antes de llegar"],
+};
+const ETQ_ESTADO_PP = { Elegible: "ok", "Perdió": "mal", Incompleto: "aviso" }; // "No aplica…" → info
+
+async function vistaProntoPago() {
+  const esProp = estado.rol === "propietario";
+  // Primero el resumen: trae el año evaluado (si no se eligió, la base decide el próximo enero).
+  const { data: rs, error: e1 } = await db.rpc("fn_pronto_pago_resumen", estado.ppAnio ? { p_anio: estado.ppAnio } : {});
+  if (e1) throw e1;
+  const r = Array.isArray(rs) ? rs[0] : rs;
+  if (!r) { $("#contenido").innerHTML = '<p class="vacio">Sin datos de Pronto Pago.</p>'; return; }
+  const anio = Number(r.anio);
+  if (estado.ppAnioDef == null && !estado.ppAnio) estado.ppAnioDef = anio; // año por omisión (próximo enero)
+  const { data: filas, error: e2 } = await db.rpc("fn_pronto_pago_panel", { p_anio: anio });
+  if (e2) throw e2;
+  const lista = filas || [];
+  const def = estado.ppAnioDef ?? anio;
+  const anios = [def, def - 1, def - 2];
+
+  $("#contenido").innerHTML = `
+    <div class="filtros">
+      <label>Descuento de enero <select id="pp-anio">${anios.map((a) => `<option value="${a}" ${a === anio ? "selected" : ""}>${a}</option>`).join("")}</select></label>
+    </div>
+    <div class="kpis" style="margin-top:12px">
+      <div class="kpi"><small>Elegibles</small><b>${r.elegibles}</b><small>${dinero(r.monto_confirmado)} si se confirman</small></div>
+      <div class="kpi"><small>Aprobados</small><b>${r.aprobados}</b><small>${dinero(r.monto_aprobado)} confirmado</small></div>
+      <div class="kpi"><small>Incompletos</small><b>${r.incompletos}</b><small>Potencial total ${dinero(r.monto_potencial)}</small></div>
+      <div class="kpi"><small>Perdieron · No aplica</small><b>${r.perdieron} · ${r.no_aplica}</b><small>No reciben descuento</small></div>
+    </div>
+    ${esProp ? `<div class="acciones">
+      <button class="btn primario" id="pp-aprobar" type="button" ${Number(r.elegibles) > 0 ? "" : "disabled"}>Confirmar lista de ${anio}</button></div>
+      <p class="suave" style="margin-top:6px">El descuento no se aplica solo: solo lo reciben en su cargo de enero los inquilinos aprobados.</p>` : ""}
+    <p class="suave" style="margin-top:10px">${Object.entries(SIMBOLOS_PP).map(([s, [, t]]) => `${s} ${t}`).join(" · ")}</p>
+    <div class="lista">${lista.map((f) => {
+      const ventana = f.ventana_inicio ? `${mesAnio(f.ventana_inicio)} – ${mesAnio(mesMas(f.ventana_inicio, 11))}` : "";
+      const simbolos = [...String(f.meses || "")];
+      const celdas = simbolos.map((s, i) => {
+        const [cls, txt] = SIMBOLOS_PP[s] || ["", ""];
+        const mes = f.ventana_inicio ? mesAnio(mesMas(f.ventana_inicio, i)) : "";
+        return `<span class="pp-mes ${cls}" title="${esc(mes)}: ${esc(txt)}"><small>${f.ventana_inicio ? esc(mes.slice(0, 3)) : ""}</small>${esc(s)}</span>`;
+      }).join("");
+      const cls = ETQ_ESTADO_PP[f.estado] || "info";
+      return `<article class="tarjeta">
+        <div class="fila"><div><strong>${esc(f.cuarto)}</strong> · ${esc(f.inquilino)}<br>
+          <span class="suave">Desde ${fechaCorta(f.inicio)}${f.cumple_antiguedad ? "" : " · sin antigüedad suficiente"}</span></div>
+          <div style="text-align:right"><span class="etq ${cls}">${esc(f.estado)}</span>
+            ${Number(f.descuento) > 0 ? `<div class="monto" style="margin-top:4px">${dinero(f.descuento)}</div>` : ""}</div></div>
+        <div class="pp-meses" aria-label="Meses evaluados ${esc(ventana)}">${celdas}</div>
+        <p class="suave" style="margin:6px 0 0">${esc(ventana)} · ${f.a_tiempo} a tiempo · ${f.tarde} tarde · ${f.por_completar} por completar${f.perdio_en ? ` · perdió en ${mesAnio(f.perdio_en)}` : ""}</p>
+        ${f.aprobado ? `<div class="fila" style="margin-top:8px"><span class="etq ok">✅ Aprobado ${dinero(f.monto_aprobado)}${f.aprobado_en ? " · " + fechaHora(f.aprobado_en) : ""}</span>
+          ${esProp ? `<button class="btn peligro" data-retirar="${esc(f.cuarto)}" type="button">Retirar</button>` : ""}</div>` : ""}
+      </article>`;
+    }).join("") || '<p class="vacio">No hay inquilinos vigentes.</p>'}</div>`;
+
+  $("#pp-anio").onchange = (e) => { estado.ppAnio = Number(e.target.value); irA("prontopago"); };
+  if (!esProp) return;
+
+  // Confirmar la lista: aprueba a todos los Elegibles del año (los ya aprobados no se repiten).
+  $("#pp-aprobar").onclick = async () => {
+    const texto = `¿Confirmar la lista de Pronto Pago para enero ${anio}?\n\n` +
+      `· Se aprueba el descuento a los ${r.elegibles} inquilino(s) Elegible(s) (${dinero(r.monto_confirmado)}).\n` +
+      `· Solo los aprobados lo reciben en su cargo de enero; los ya aprobados no se repiten.\n` +
+      `· Si retiraste a alguien Elegible, al confirmar de nuevo regresa a la lista.`;
+    if (!confirm(texto)) return;
+    const b = $("#pp-aprobar");
+    b.disabled = true;
+    const { data: res, error } = await db.rpc("aprobar_pronto_pago", { p_anio: anio });
+    b.disabled = false;
+    if (error) return falla(error);
+    aviso(`${res.nuevos} nuevo(s) · ${res.total_aprobados} aprobado(s) · ${dinero(res.monto_total)}`);
+    const pagados = res.ya_pagados || [];
+    if (pagados.length) modalYaPagados(anio, pagados);
+    irA("prontopago");
+  };
+
+  // Retirar el descuento de un cuarto (la base lo impide si su enero ya se cobró con descuento).
+  $("#contenido").querySelectorAll("[data-retirar]").forEach((b) => b.addEventListener("click", async () => {
+    const cuarto = b.dataset.retirar;
+    const texto = `¿Retirar el descuento de Pronto Pago de ${cuarto} para enero ${anio}?\n\n` +
+      `Aviso: si después vuelves a confirmar la lista, los Elegibles retirados regresan. ` +
+      `Retira después de la última confirmación.`;
+    if (!confirm(texto)) return;
+    b.disabled = true;
+    const { error } = await db.rpc("retirar_pronto_pago", { p_anio: anio, p_cuarto: cuarto });
+    b.disabled = false;
+    if (error) return falla(error);
+    aviso(`Descuento de ${cuarto} retirado`);
+    irA("prontopago");
+  }));
+}
+
+// Cuartos que pagaron enero ANTES de aprobarse: ese pago salió sin descuento y hay que compensarlo a mano.
+function modalYaPagados(anio, cuartos) {
+  const m = $("#modal");
+  m.innerHTML = `<h2>Compensar a mano</h2>
+    <p style="margin-top:8px">Estos cuartos pagaron enero ${anio} <b>antes</b> de que se aprobara su descuento,
+      así que ese pago ya salió sin descuento:</p>
+    <p style="margin-top:8px">${cuartos.map((c) => `<span class="etq aviso" style="margin:2px">${esc(c)}</span>`).join(" ")}</p>
+    <p class="suave" style="margin-top:8px">Compensa el descuento a mano con cada inquilino.</p>
+    <div class="acciones"><button class="btn primario" id="yp-ok" type="button">Entendido</button></div>`;
+  m.showModal();
+  $("#yp-ok").onclick = () => m.close();
 }
 
 iniciar();
