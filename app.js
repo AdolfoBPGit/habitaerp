@@ -445,6 +445,11 @@ async function catalogosGastos() {
   return estado.catGastos;
 }
 
+// Categorías con duplicado BLOQUEADO por la base: un solo gasto por categoría, medidor y mes inicial.
+// Las demás categorías (mantenimiento, compras…) pueden repetirse, por eso solo en estas se consulta
+// fn_gasto_duplicado antes de guardar. La base lo impide de todos modos.
+const CATEGORIAS_SIN_DUPLICADO = ["Luz", "Agua", "Internet"];
+
 // Unidad del consumo según la categoría (solo para la etiqueta).
 const unidadConsumo = (cat) => (cat === "Luz" ? "kWh" : cat === "Agua" ? "m³" : "");
 
@@ -547,12 +552,14 @@ async function modalGasto(g) {
       <option value="" ${comp === "" ? "selected" : ""}>Sin capturar</option>
       <option value="si" ${comp === "si" ? "selected" : ""}>Sí</option>
       <option value="no" ${comp === "no" ? "selected" : ""}>No</option></select></label>
+    <div id="g-dup" role="alert"></div>
     <div class="acciones">
       <button class="btn primario" id="g-ok" type="submit">Guardar</button>
       <button class="btn" type="button" id="g-cancel">Cancelar</button>
       ${g ? '<button class="btn peligro" type="button" id="g-borrar">Borrar</button>' : ""}</div>
   </form>`;
-  m.showModal();
+  // Puede llamarse con la ventana ya abierta ("Editar el existente"): solo se reemplaza su contenido.
+  if (!m.open) m.showModal();
 
   // La categoría Luz exige medidor (regla de la base); aquí solo se marca el campo como obligatorio.
   const ajustarCategoria = () => {
@@ -589,15 +596,29 @@ async function modalGasto(g) {
     };
     const ok = $("#g-ok");
     ok.disabled = true; // evita doble clic = doble registro
+    $("#g-dup").innerHTML = "";
     try {
-      // Aviso de posible duplicado (misma categoría, medidor y mes inicial): se avisa y el propietario decide.
-      const { data: dup, error: eDup } = await db.rpc("fn_gasto_duplicado", {
-        p_categoria: reg.categoria, p_medidor: reg.medidor, p_periodo_inicio: reg.periodo_inicio,
-      });
-      if (eDup) return falla(eDup);
-      if (dup != null && (!g || String(dup) !== String(g.id))) {
-        const que = `${reg.categoria}${reg.medidor ? " · medidor " + reg.medidor : ""} de ${mesAnio(reg.periodo_inicio)}`;
-        if (!confirm(`Ya hay un gasto de ${que}. ¿Guardar este de todos modos?`)) return;
+      // Duplicado bloqueado (Luz por medidor, Agua, Internet): si ya hay un gasto con la misma categoría,
+      // medidor y mes inicial, NO se guarda: se avisa y se ofrece editar el existente (no hay "continuar").
+      if (CATEGORIAS_SIN_DUPLICADO.includes(reg.categoria)) {
+        const { data: dup, error: eDup } = await db.rpc("fn_gasto_duplicado", {
+          p_categoria: reg.categoria, p_medidor: reg.medidor, p_periodo_inicio: reg.periodo_inicio,
+        });
+        if (eDup) return falla(eDup);
+        if (dup != null && (!g || String(dup) !== String(g.id))) {
+          const que = `${reg.categoria}${reg.medidor ? " del medidor " + reg.medidor : ""} que empieza en ${mesAnio(reg.periodo_inicio)}`;
+          $("#g-dup").innerHTML = `<div class="tarjeta" style="margin-top:12px; border-color: var(--rojo)">
+            <p style="margin:0"><span class="etq mal">Ya existe</span> Ya hay un gasto de ${esc(que)}. Solo se permite uno por mes: edita el existente.</p>
+            <div class="acciones"><button class="btn primario" type="button" id="g-ir-dup">Editar el existente</button></div></div>`;
+          $("#g-ir-dup").onclick = async () => {
+            const { data: ex, error: eEx } = await db.from("v_gastos").select("*").eq("id", dup).maybeSingle();
+            if (eEx) return falla(eEx);
+            if (!ex) return aviso("No se encontró el gasto existente.", true);
+            modalGasto(ex).catch(falla); // reemplaza este formulario por el del gasto existente
+          };
+          $("#g-dup").scrollIntoView({ behavior: "smooth", block: "nearest" });
+          return;
+        }
       }
       const { data: res, error } = g
         ? await db.from("gastos").update(reg).eq("id", g.id).select("id")
