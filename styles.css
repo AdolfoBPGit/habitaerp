@@ -82,15 +82,30 @@ input, select, textarea { width: 100%; margin-top: 4px; padding: 10px; font-size
 .tabla-scroll td { white-space: nowrap; }
 tr.alerta td { color: var(--rojo); background: var(--rojo-claro); font-weight: 600; }
 /* Foto del cierre: renglón que cambió después de cerrar */
-/* Gráficas: paleta categórica validada (orden fijo; claro y oscuro son pasos distintos de los mismos tonos) */
-:root { --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647; --s-otros: #9c9c9c; }
+/* Gráficas: UNA paleta por concepto (cada concepto tiene siempre el mismo color en las 5 gráficas).
+   Claro y oscuro son pasos distintos de los mismos tonos, validados contra el fondo de la tarjeta
+   (luminosidad, croma, separación para daltonismo entre segmentos vecinos de una pila).
+   app.js la usa a través del objeto COLORES_GRAFICAS. */
+:root {
+  --g-cobrado: #137a3a; --g-facturada: #6c86ad; --g-gastos: #ec5f5f; --g-utilidad: #1d4fb8;
+  --g-recargos: #c98f00; --g-retenciones: #a77be8; --g-vencido: #c81e1e; --g-ocupacion: #1d4fb8;
+  --g-luz: #f07818; --g-agua: #0aa0c4; --g-internet: #c23a8a;
+  --g-cat1: #97561a; --g-cat2: #7378d0; --g-cat3: #5d9c2f; --g-otras: #9c9c9c;
+  --g-med1: #f6a556; --g-med2: #e57a12; --g-med3: #b65a08; --g-med4: #7d3c03;
+}
 @media (prefers-color-scheme: dark) {
-  :root { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --s-otros: #6b7280; }
+  :root {
+    --g-cobrado: #23874a; --g-facturada: #7b93b8; --g-gastos: #ec6a6a; --g-utilidad: #5d9ff2;
+    --g-recargos: #c79212; --g-retenciones: #8d5bd6; --g-vencido: #f05252; --g-ocupacion: #5d9ff2;
+    --g-luz: #e8781c; --g-agua: #18a6c8; --g-internet: #d65a9e;
+    --g-cat1: #b07838; --g-cat2: #8a8fe0; --g-cat3: #6fae3c; --g-otras: #6b7280;
+    --g-med1: #f6b066; --g-med2: #e8852a; --g-med3: #c06612; --g-med4: #8e4a0a;
+  }
 }
 .viz-card { margin-top: 12px; }
 .viz-card h3 { font-size: 1rem; }
 .viz { position: relative; margin-top: 8px; }
-.viz svg { display: block; width: 100%; overflow: visible; }
+.viz > svg { display: block; width: 100%; overflow: visible; }
 .viz text { fill: var(--suave); font-size: 11px; font-variant-numeric: tabular-nums; }
 .viz .grid { stroke: var(--borde); stroke-width: 1; }
 .viz .base { stroke: var(--suave); stroke-width: 1; opacity: .6; }
@@ -100,8 +115,17 @@ tr.alerta td { color: var(--rojo); background: var(--rojo-claro); font-weight: 6
 .viz-leyenda { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font-size: .8rem; color: var(--suave); }
 .viz-leyenda i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
 .viz-leyenda i.linea { height: 2px; width: 14px; vertical-align: 3px; border-radius: 1px; }
-.viz-tip { position: absolute; top: 0; z-index: 3; pointer-events: none; background: var(--card); border: 1px solid var(--borde);
-  box-shadow: 0 4px 14px rgba(15, 23, 42, .15); border-radius: 8px; padding: 6px 8px; font-size: .8rem; min-width: 140px; }
+/* Detalle del mes: fijo arriba de la gráfica (en el flujo, no encima de las marcas) */
+.viz-tip { background: var(--bg); border: 1px solid var(--borde); border-radius: 8px; padding: 6px 10px; font-size: .8rem;
+  margin-bottom: 6px; display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.viz-tip .t { flex-basis: 100%; }
+.viz-tip .r svg { flex: none; }
+.viz-leyenda svg { vertical-align: -2px; margin-right: 4px; }
+/* Cifra destacada de una gráfica (p. ej. Vencido en Cobranza) */
+.viz-destacado { margin: 6px 0 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.viz-destacado b { font-size: 1.25rem; }
+.viz .en-curso { font-size: 9px; font-style: italic; }
+.viz .total { fill: var(--txt); font-size: 10px; font-weight: 600; }
 .viz-tip .t { color: var(--suave); margin-bottom: 2px; }
 .viz-tip .r { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .viz-tip .r b { color: var(--txt); }
