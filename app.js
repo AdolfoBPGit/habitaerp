@@ -46,6 +46,8 @@ estado.inq = { vista: "cuartos", filtro: "Vigente", q: "" };
 estado.graficas = [];
 // Respaldo: true si la base indica que toca respaldar (ultimo_respaldo.recordar; solo propietario).
 estado.recordarRespaldo = false;
+// Depósitos: filtro de la lista ("pendientes" = pendientes de liquidar) y búsqueda.
+estado.dep = { filtro: "pendientes", q: "" };
 
 // ---------- 2. Utilidades ----------
 // esc(): convierte caracteres especiales a texto seguro. SE USA EN TODO dato que viene de la base
@@ -156,7 +158,7 @@ function irA(tab) {
   const PRINCIPALES = ["cobranza", "pagos", "cuartos", "revision"];
   const marcada = PRINCIPALES.includes(tab) ? tab : "mas";
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("activa", b.dataset.tab === marcada));
-  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo };
+  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos };
   $("#contenido").innerHTML = '<p class="vacio">Cargando…</p>';
   vistas[tab]().catch(falla);
 }
@@ -430,6 +432,8 @@ const MODULOS = [
   { tab: "cierres", ico: "🔒", titulo: "Cierre de mes", desc: "Cerrar y reabrir meses; foto financiera del cierre", soloPropietario: true },
   // Inquilinos: alta, salida y edición para ambos roles; cambio de renta solo propietario (se oculta el botón).
   { tab: "inquilinos", ico: "👤", titulo: "Inquilinos", desc: "Alta, salida, cambio de renta e historial de estancias", soloPropietario: false },
+  // Depósitos: ambos roles registran/corrigen lo recibido; liquidar y deshacer solo el propietario.
+  { tab: "depositos", ico: "🔐", titulo: "Depósitos", desc: "Depósitos en guarda, pendientes de liquidar y liquidaciones", soloPropietario: false },
   { tab: "respaldo", ico: "💾", titulo: "Respaldo", desc: "Descargar toda la información (JSON y Excel)", soloPropietario: true },
   // Gráficas: ambos roles; el administrador solo ve ocupación y cobranza.
   { tab: "graficas", ico: "📊", titulo: "Gráficas", desc: "Ingresos, ocupación, cobranza, luz y gastos (12 meses)", soloPropietario: false },
@@ -1899,6 +1903,210 @@ async function vistaRespaldo() {
     } finally {
       b.disabled = false;
     }
+  };
+}
+
+// ---------- 7i. Depósitos (Fase 3) ----------
+// El depósito es de la PERSONA (se mueve con ella al cambiar de cuarto). Fuente: v_depositos
+// (deposito_id, inquilino_id, inquilino, telefono, cuarto, inicio, fecha_salida, ya_salio, monto_recibido,
+// fecha_recibido, estado, fecha_liquidacion, devuelto, retenido, metodo_devolucion, concepto_retencion,
+// notas, pendiente_liquidar). Estados: Retenido (en guarda) · Devuelto (se devolvió todo o parte) ·
+// Aplicado (se quedó completo por deducciones).
+// Acciones (las reglas las aplica la base; sus mensajes se muestran con falla()):
+//  · rpc registrar_deposito: registrar o corregir lo recibido, solo mientras esté Retenido. Ambos roles.
+//  · rpc liquidar_deposito: solo propietario y solo si el inquilino ya salió. devuelto + retenido = recibido;
+//    concepto obligatorio si se retiene, método si se devuelve. Lo retenido es ingreso del mes de la
+//    liquidación (por eso no se liquida con retención en un mes cerrado).
+//  · rpc reabrir_deposito: deshacer la liquidación (solo propietario).
+// El depósito NO suma a la utilidad; solo lo retenido (columna retenciones_deposito).
+async function vistaDepositos() {
+  const esProp = estado.rol === "propietario";
+  const [vd, ve] = await Promise.all([
+    db.from("v_depositos").select("*"),
+    db.from("v_estancias").select("inquilino_id,inquilino,cuarto,inicio,estado").eq("estado", "Vigente"),
+  ]);
+  if (vd.error) throw vd.error;
+  if (ve.error) throw ve.error;
+  const deps = vd.data || [];
+  const { filtro, q } = estado.dep;
+
+  // Inquilinos vigentes sin depósito registrado: se les puede registrar desde aquí.
+  const conDep = new Set(deps.map((d) => String(d.inquilino_id)));
+  const sinDep = (ve.data || []).filter((e) => !conDep.has(String(e.inquilino_id)));
+
+  const retenidos = deps.filter((d) => d.estado === "Retenido");
+  const pendientes = deps.filter((d) => d.pendiente_liquidar);
+  const enGuarda = retenidos.reduce((s, d) => s + Number(d.monto_recibido || 0), 0); // suma para mostrar
+
+  const FILTROS = [["pendientes", "Pendientes de liquidar"], ["Retenido", "En guarda (Retenido)"], ["liquidados", "Liquidados"], ["", "Todos"]];
+  const qq = q.trim().toLowerCase();
+  const lista = deps
+    .filter((d) => filtro === "" ? true
+      : filtro === "pendientes" ? d.pendiente_liquidar
+      : filtro === "liquidados" ? d.estado !== "Retenido"
+      : d.estado === filtro)
+    .filter((d) => !qq || String(d.cuarto || "").toLowerCase().includes(qq) || String(d.inquilino || "").toLowerCase().includes(qq));
+
+  const etqEstado = (d) => d.pendiente_liquidar ? '<span class="etq mal">Por liquidar</span>'
+    : d.estado === "Retenido" ? '<span class="etq info">Retenido</span>'
+    : d.estado === "Devuelto" ? '<span class="etq ok">Devuelto</span>'
+    : `<span class="etq aviso">${esc(d.estado)}</span>`;
+
+  $("#contenido").innerHTML = `
+    <div class="kpis">
+      <div class="kpi"><small>En guarda</small><b>${dinero(enGuarda)}</b><small>${retenidos.length} depósito(s)</small></div>
+      <div class="kpi"><small>Pendientes de liquidar</small><b>${pendientes.length}</b><small>ya salieron</small></div>
+    </div>
+    ${pendientes.length && esProp && filtro !== "pendientes" ? `<p style="margin-top:10px"><span class="etq aviso">Aviso</span> Hay ${pendientes.length} depósito(s) de inquilinos que ya salieron sin liquidar.</p>` : ""}
+    <div class="filtros" style="margin-top:12px">
+      <label>Mostrar <select id="dep-filtro">${FILTROS.map(([v, t]) => `<option value="${v}" ${v === filtro ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <label>Buscar <input id="dep-q" placeholder="Cuarto o nombre" value="${esc(q)}"></label></div>
+    ${sinDep.length ? `<div class="acciones"><button class="btn" id="dep-nuevo" type="button">＋ Registrar depósito</button></div>` : ""}
+    <p class="suave" style="margin-top:10px">${lista.length} depósito(s)</p>
+    <div class="lista">${lista.map((d) => `
+      <article class="tarjeta">
+        <div class="fila"><div><strong>${esc(d.cuarto || "—")}</strong> · ${esc(d.inquilino)}<br>
+          <span class="suave">Recibido ${d.fecha_recibido ? fechaCorta(d.fecha_recibido) : "—"}${d.ya_salio ? " · salió el " + fechaCorta(d.fecha_salida) : ""}</span></div>
+          <div style="text-align:right"><div class="monto">${dinero(d.monto_recibido)}</div>${etqEstado(d)}</div></div>
+        ${d.estado !== "Retenido" ? `<p class="suave" style="margin:6px 0 0">Liquidado el ${fechaCorta(d.fecha_liquidacion)}:
+            ${Number(d.devuelto) > 0 ? `devuelto ${dinero(d.devuelto)}${d.metodo_devolucion ? " (" + esc(d.metodo_devolucion) + ")" : ""}` : ""}
+            ${Number(d.devuelto) > 0 && Number(d.retenido) > 0 ? " · " : ""}
+            ${Number(d.retenido) > 0 ? `retenido ${dinero(d.retenido)} — ${esc(d.concepto_retencion || "")}` : ""}</p>` : ""}
+        ${d.notas ? `<p class="suave" style="margin:4px 0 0">📝 ${esc(d.notas)}</p>` : ""}
+        ${!esProp && d.pendiente_liquidar ? '<p class="suave" style="margin:4px 0 0">La liquidación la hace el propietario.</p>' : ""}
+        <div class="acciones">
+          ${d.estado === "Retenido" ? `<button class="btn" data-corregir="${esc(d.inquilino_id)}" type="button">Corregir monto</button>` : ""}
+          ${esProp && d.pendiente_liquidar ? `<button class="btn primario" data-liquidar="${esc(d.inquilino_id)}" type="button">Liquidar</button>` : ""}
+          ${esProp && d.estado !== "Retenido" ? `<button class="btn peligro" data-reabrir="${esc(d.inquilino_id)}" type="button">Deshacer liquidación</button>` : ""}
+        </div>
+      </article>`).join("") || '<p class="vacio">Sin depósitos con este filtro.</p>'}</div>`;
+
+  $("#dep-filtro").onchange = (e) => { estado.dep.filtro = e.target.value; irA("depositos"); };
+  $("#dep-q").oninput = (e) => {
+    estado.dep.q = e.target.value;
+    clearTimeout(vistaDepositos._t);
+    vistaDepositos._t = setTimeout(() => irA("depositos"), 350);
+  };
+  const deDe = (id) => deps.find((d) => String(d.inquilino_id) === id);
+  const nuevo = $("#dep-nuevo");
+  if (nuevo) nuevo.onclick = () => modalDeposito(null, sinDep);
+  const cont = $("#contenido");
+  cont.querySelectorAll("[data-corregir]").forEach((b) => b.addEventListener("click", () => modalDeposito(deDe(b.dataset.corregir))));
+  cont.querySelectorAll("[data-liquidar]").forEach((b) => b.addEventListener("click", () => modalLiquidar(deDe(b.dataset.liquidar))));
+  cont.querySelectorAll("[data-reabrir]").forEach((b) => b.addEventListener("click", async () => {
+    const d = deDe(b.dataset.reabrir);
+    if (!confirm(`¿Deshacer la liquidación del depósito de ${d.inquilino}?\n\nVuelve a quedar Retenido (${dinero(d.monto_recibido)}) y se borra lo devuelto y retenido` +
+      `${Number(d.retenido) > 0 ? `; la retención de ${dinero(d.retenido)} deja de contar como ingreso de ${mesAnio(d.fecha_liquidacion.slice(0, 7) + "-01")}` : ""}.`)) return;
+    b.disabled = true;
+    const { error } = await db.rpc("reabrir_deposito", { p_inquilino_id: d.inquilino_id });
+    b.disabled = false;
+    if (error) return falla(error);
+    aviso("Liquidación deshecha: el depósito vuelve a estar Retenido");
+    irA("depositos");
+  }));
+}
+
+// Registrar (d = null: elegir de los inquilinos vigentes sin depósito) o corregir lo recibido (d = fila de v_depositos).
+function modalDeposito(d, candidatos = []) {
+  const m = $("#modal");
+  m.innerHTML = `<form method="dialog" id="form-dep">
+    <h2>${d ? "Corregir depósito" : "Registrar depósito"}</h2>
+    ${d ? `<p class="suave">${esc(d.inquilino)} · ${esc(d.cuarto || "")}</p>`
+      : `<label>Inquilino <select id="dp-inq" required>${candidatos.map((e) => `<option value="${esc(e.inquilino_id)}">${esc(e.cuarto)} · ${esc(e.inquilino)}</option>`).join("")}</select></label>`}
+    <div class="dos-col">
+      <label>Monto recibido <input type="number" id="dp-monto" min="1" step="1" inputmode="decimal" required value="${d ? esc(d.monto_recibido) : ""}"></label>
+      <label>Fecha en que se recibió <input type="date" id="dp-fecha" max="${hoyISO()}" value="${d?.fecha_recibido ? esc(d.fecha_recibido) : ""}"></label>
+    </div>
+    <p class="suave" style="margin-top:4px">${d ? "" : "Sin fecha se toma la de ingreso. "}El monto varía por inquilino.</p>
+    <div class="acciones">
+      <button class="btn primario" id="dp-ok" type="submit">Guardar</button>
+      <button class="btn" type="button" id="dp-cancel">Cancelar</button></div>
+  </form>`;
+  if (!m.open) m.showModal();
+  $("#dp-cancel").onclick = () => m.close();
+  $("#form-dep").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const ok = $("#dp-ok");
+    ok.disabled = true;
+    const { error } = await db.rpc("registrar_deposito", {
+      p_inquilino_id: d ? d.inquilino_id : Number($("#dp-inq").value),
+      p_monto: Number($("#dp-monto").value),
+      p_fecha: $("#dp-fecha").value || null,
+    });
+    ok.disabled = false;
+    if (error) return falla(error);
+    m.close();
+    aviso(d ? "Depósito corregido" : "Depósito registrado");
+    irA("depositos");
+  };
+}
+
+// Liquidar (solo propietario). Lo devuelto + lo retenido debe sumar lo recibido: al escribir uno, el formulario
+// completa el otro como ayuda de captura (la base vuelve a validar la suma y todas las reglas).
+function modalLiquidar(d) {
+  const m = $("#modal");
+  const recibido = Number(d.monto_recibido);
+  m.innerHTML = `<form method="dialog" id="form-liq">
+    <h2>Liquidar depósito</h2>
+    <p class="suave">${esc(d.inquilino)} · ${esc(d.cuarto || "")} · salió el ${fechaCorta(d.fecha_salida)} · recibido <b>${dinero(recibido)}</b></p>
+    <label>Fecha de liquidación <input type="date" id="lq-fecha" value="${hoyISO()}" max="${hoyISO()}" required></label>
+    <div class="acciones" style="margin-top:8px">
+      <button class="btn" type="button" id="lq-todo">Devolver todo</button>
+      <button class="btn" type="button" id="lq-nada">Retener todo</button></div>
+    <div class="dos-col">
+      <label>Devuelto <input type="number" id="lq-dev" min="0" step="1" inputmode="decimal" value="${recibido}" required></label>
+      <label>Retenido <input type="number" id="lq-ret" min="0" step="1" inputmode="decimal" value="0" required></label>
+    </div>
+    <label id="lq-metodo-l">Método de devolución <select id="lq-metodo"><option value="">—</option>${estado.metodos.map((n) => `<option>${esc(n)}</option>`).join("")}</select></label>
+    <label id="lq-concepto-l">Concepto de la retención <input id="lq-concepto" maxlength="200" placeholder="Daños, renta pendiente…"></label>
+    <label>Notas <input id="lq-notas" maxlength="300" placeholder="Opcional"></label>
+    <p class="suave" style="margin-top:6px" id="lq-nota"></p>
+    <div class="acciones">
+      <button class="btn primario" id="lq-ok" type="submit">Liquidar</button>
+      <button class="btn" type="button" id="lq-cancel">Cancelar</button></div>
+  </form>`;
+  if (!m.open) m.showModal();
+  $("#lq-cancel").onclick = () => m.close();
+  const dev = $("#lq-dev"), ret = $("#lq-ret");
+  // Muestra/oculta método y concepto según lo capturado y explica el efecto en la utilidad.
+  const refrescar = () => {
+    const v = Number(dev.value) || 0, r = Number(ret.value) || 0, f = $("#lq-fecha").value;
+    $("#lq-metodo-l").hidden = !(v > 0);
+    $("#lq-concepto-l").hidden = !(r > 0);
+    const descuadre = Math.round((v + r - recibido) * 100) !== 0;
+    $("#lq-nota").innerHTML = descuadre
+      ? `<span class="etq mal">Revisa</span> Devuelto + retenido debe sumar ${dinero(recibido)}.`
+      : r > 0 && f ? `Lo retenido (${dinero(r)}) cuenta como ingreso de ${mesAnio(f.slice(0, 7) + "-01")}. Ese mes no debe estar cerrado.` : "Se devuelve completo: no afecta la utilidad.";
+  };
+  dev.addEventListener("input", () => { if (dev.value !== "" && Number(dev.value) <= recibido) ret.value = recibido - Number(dev.value); refrescar(); });
+  ret.addEventListener("input", () => { if (ret.value !== "" && Number(ret.value) <= recibido) dev.value = recibido - Number(ret.value); refrescar(); });
+  $("#lq-fecha").addEventListener("input", refrescar);
+  $("#lq-todo").onclick = () => { dev.value = recibido; ret.value = 0; refrescar(); };
+  $("#lq-nada").onclick = () => { dev.value = 0; ret.value = recibido; refrescar(); };
+  refrescar();
+
+  $("#form-liq").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const args = {
+      p_inquilino_id: d.inquilino_id,
+      p_fecha: $("#lq-fecha").value,
+      p_devuelto: Number(dev.value) || 0,
+      p_retenido: Number(ret.value) || 0,
+      p_metodo: $("#lq-metodo").value || null,
+      p_concepto: $("#lq-concepto").value.trim() || null,
+      p_notas: $("#lq-notas").value.trim() || null,
+    };
+    if (!confirm(`¿Liquidar el depósito de ${d.inquilino} el ${fechaCorta(args.p_fecha)}?\n\n` +
+      `Devuelto: ${dinero(args.p_devuelto)}${args.p_metodo ? " (" + args.p_metodo + ")" : ""}\n` +
+      `Retenido: ${dinero(args.p_retenido)}${args.p_concepto ? " — " + args.p_concepto : ""}`)) return;
+    const ok = $("#lq-ok");
+    ok.disabled = true;
+    const { data: r, error } = await db.rpc("liquidar_deposito", args);
+    ok.disabled = false;
+    if (error) return falla(error);
+    m.close();
+    aviso(`Depósito ${r?.estado ? r.estado.toLowerCase() : "liquidado"}`);
+    irA("depositos");
   };
 }
 
