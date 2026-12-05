@@ -3,5 +3,5 @@ respaldo/
 *.xlsx
 *.json
 *.docx
-*.MD
+*.md
 !manifest.webmanifest
