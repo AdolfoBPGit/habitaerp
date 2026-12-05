@@ -76,6 +76,33 @@ input, select { width: 100%; margin-top: 4px; padding: 10px; font-size: 1rem; bo
 .tabla-scroll td { white-space: nowrap; }
 tr.alerta td { color: var(--rojo); background: var(--rojo-claro); font-weight: 600; }
 /* Foto del cierre: renglón que cambió después de cerrar */
+/* Gráficas: paleta categórica validada (orden fijo; claro y oscuro son pasos distintos de los mismos tonos) */
+:root { --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647; --s-otros: #9c9c9c; }
+@media (prefers-color-scheme: dark) {
+  :root { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --s-otros: #6b7280; }
+}
+.viz-card { margin-top: 12px; }
+.viz-card h3 { font-size: 1rem; }
+.viz { position: relative; margin-top: 8px; }
+.viz svg { display: block; width: 100%; overflow: visible; }
+.viz text { fill: var(--suave); font-size: 11px; font-variant-numeric: tabular-nums; }
+.viz .grid { stroke: var(--borde); stroke-width: 1; }
+.viz .base { stroke: var(--suave); stroke-width: 1; opacity: .6; }
+.viz .hit { fill: transparent; cursor: pointer; outline: none; }
+.viz .hit:focus-visible { fill: var(--borde); opacity: .35; }
+.viz .cruz { stroke: var(--suave); stroke-width: 1; }
+.viz-leyenda { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font-size: .8rem; color: var(--suave); }
+.viz-leyenda i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.viz-leyenda i.linea { height: 2px; width: 14px; vertical-align: 3px; border-radius: 1px; }
+.viz-tip { position: absolute; top: 0; z-index: 3; pointer-events: none; background: var(--card); border: 1px solid var(--borde);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, .15); border-radius: 8px; padding: 6px 8px; font-size: .8rem; min-width: 140px; }
+.viz-tip .t { color: var(--suave); margin-bottom: 2px; }
+.viz-tip .r { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.viz-tip .r b { color: var(--txt); }
+.viz-tip .r i { display: inline-block; width: 12px; height: 2px; border-radius: 1px; }
+.viz-tip .r span { color: var(--suave); }
+.viz-card details { margin-top: 8px; }
+.viz-card summary { cursor: pointer; color: var(--verde); font-size: .9rem; min-height: 32px; display: flex; align-items: center; }
 /* Pronto Pago: 12 casillas, una por mes evaluado */
 .pp-meses { display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; margin-top: 8px; }
 .pp-mes { text-align: center; border-radius: 6px; padding: 2px 0; background: var(--bg); font-weight: 700; line-height: 1.1; }

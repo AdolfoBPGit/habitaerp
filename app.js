@@ -16,7 +16,7 @@
      2. Utilidades             5. Registrar pago
      3. Sesión y navegación    6. Pagos · Cuartos · Revisión
                                7. Menú "Más" · Gastos · Consumo · Cierre de mes · Pronto Pago
-                                  · Inquilinos y estancias (Fase 2)
+                                  · Inquilinos y estancias · Gráficas (Fase 2)
    ===================================================================== */
 
 // ---------- 1. Conexión y estado ----------
@@ -42,6 +42,8 @@ estado.ppAnio = null;
 estado.ppAnioDef = null; // año que la base evalúa por omisión (se guarda la primera vez para el selector)
 // Inquilinos: sub-vista ("cuartos" o "historial"), filtro de estado del historial y búsqueda.
 estado.inq = { vista: "cuartos", filtro: "Vigente", q: "" };
+// Gráficas: definiciones de las gráficas en pantalla (se vuelven a dibujar al cambiar el ancho).
+estado.graficas = [];
 
 // ---------- 2. Utilidades ----------
 // esc(): convierte caracteres especiales a texto seguro. SE USA EN TODO dato que viene de la base
@@ -151,7 +153,7 @@ function irA(tab) {
   const PRINCIPALES = ["cobranza", "pagos", "cuartos", "revision"];
   const marcada = PRINCIPALES.includes(tab) ? tab : "mas";
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("activa", b.dataset.tab === marcada));
-  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos };
+  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas };
   $("#contenido").innerHTML = '<p class="vacio">Cargando…</p>';
   vistas[tab]().catch(falla);
 }
@@ -421,6 +423,8 @@ const MODULOS = [
   { tab: "cierres", ico: "🔒", titulo: "Cierre de mes", desc: "Cerrar y reabrir meses; foto financiera del cierre", soloPropietario: true },
   // Inquilinos: alta, salida y edición para ambos roles; cambio de renta solo propietario (se oculta el botón).
   { tab: "inquilinos", ico: "👤", titulo: "Inquilinos", desc: "Alta, salida, cambio de renta e historial de estancias", soloPropietario: false },
+  // Gráficas: ambos roles; el administrador solo ve ocupación y cobranza.
+  { tab: "graficas", ico: "📊", titulo: "Gráficas", desc: "Ingresos, ocupación, cobranza, luz y gastos (12 meses)", soloPropietario: false },
   // Pronto Pago: lo ven ambos roles; confirmar y retirar solo el propietario (se ocultan los botones).
   { tab: "prontopago", ico: "🏅", titulo: "Pronto Pago", desc: "Descuento de enero: quién lo gana y confirmar la lista", soloPropietario: false },
 ];
@@ -1318,6 +1322,291 @@ function modalEditarEstancia(e) {
       ok.disabled = false;
     }
   };
+}
+
+// ---------- 7g. Gráficas y métricas ----------
+// Fuentes (la lógica ya viene calculada por la base; aquí solo se dibuja):
+//  · v_metricas_mensuales: ocupación, renta facturada/cobrada, recargos, % cobranza, vencido y (solo propietario)
+//    gastos operativos, inversiones y utilidad_operativa = renta cobrada + recargos − gastos operativos.
+//  · v_consumo_medidor (categoria = 'Luz'): monto y costo por kWh de cada medidor. Solo propietario.
+//  · v_gasto_por_categoria: monto por mes y categoría. Solo propietario.
+// Se muestran los últimos 12 meses. El administrador solo ve Ocupación y Cobranza (las otras tres se ocultan).
+// Dibujo: SVG propio, sin librerías. Paleta categórica validada en orden fijo (variables --s1…--s8 en styles.css);
+// cada gráfica tiene leyenda (si hay 2+ series), tooltip al tocar/pasar el mouse y su tabla ("Ver tabla").
+// Las gráficas se dibujan al ancho real de la pantalla (para que el texto no se encoja en el celular).
+
+const pesosCorto = (n) => {
+  const v = Number(n) || 0, a = Math.abs(v), s = v < 0 ? "−" : "";
+  return a >= 1000 ? `${s}$${(a / 1000).toLocaleString("es-MX", { maximumFractionDigits: a >= 10000 ? 0 : 1 })}K` : `${s}$${Math.round(a)}`;
+};
+const pctTxt = (x) => (x == null ? "—" : Math.round(Number(x) * 100) + "%");
+const mesCorto = (iso) => MESES[+String(iso).slice(5, 7) - 1];
+
+// Escala del eje Y con pasos "redondos" (1, 2, 2.5, 5 × 10ⁿ; solo enteros si se pide).
+function escalaY(min, max, enteros = false, n = 4) {
+  if (max <= min) max = min + 1;
+  const crudo = (max - min) / n;
+  const mag = Math.pow(10, Math.floor(Math.log10(crudo)));
+  const pasos = (enteros ? [1, 2, 5, 10] : [1, 2, 2.5, 5, 10]).map((k) => Math.max(enteros ? 1 : 0, k * mag));
+  const paso = pasos.find((p) => p >= crudo) || pasos[pasos.length - 1];
+  const lo = Math.floor(min / paso) * paso, hi = Math.ceil(max / paso) * paso;
+  const ticks = [];
+  for (let v = lo; v <= hi + paso / 2; v += paso) ticks.push(Math.round(v * 1e6) / 1e6);
+  return { lo, hi: hi > lo ? hi : lo + paso, ticks };
+}
+
+// Barra con la punta redondeada (4px) y la base recta, como pide la guía de marcas.
+function barraRedondeada(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h);
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+
+// Tarjeta de una gráfica: título, subtítulo, leyenda, lienzo (se dibuja después) y tabla equivalente.
+function tarjetaGrafica(g, k) {
+  const leyenda = g.series.length >= 2
+    ? `<div class="viz-leyenda">${g.series.map((s) => `<span><i class="${s.tipo === "linea" ? "linea" : ""}" style="background:${s.color}"></i>${esc(s.nombre)}</span>`).join("")}</div>` : "";
+  const extras = g.extra ? g.extra(0).map(([e]) => e) : [];
+  const tabla = `<details><summary>Ver tabla</summary><div class="tabla-scroll"><table>
+    <thead><tr><th>Mes</th>${g.series.map((s) => `<th class="num">${esc(s.nombre)}</th>`).join("")}${extras.map((e) => `<th class="num">${esc(e)}</th>`).join("")}</tr></thead>
+    <tbody>${g.meses.map((mes, i) => `<tr><td>${mesAnio(mes)}</td>
+      ${g.series.map((s) => { const v = g.valor(i, s.key); return `<td class="num">${v == null ? "—" : esc(g.fmtValor(Number(v), i, s.key))}</td>`; }).join("")}
+      ${g.extra ? g.extra(i).map(([, t]) => `<td class="num">${esc(t)}</td>`).join("") : ""}</tr>`).join("")}</tbody></table></div></details>`;
+  return `<article class="tarjeta viz-card"><h3>${esc(g.titulo)}</h3>
+    ${g.subtitulo ? `<p class="suave">${esc(g.subtitulo)}</p>` : ""}${leyenda}
+    ${g.vacio ? `<p class="vacio">${esc(g.vacio)}</p>` : `<div class="viz" data-viz="${k}"></div>${tabla}`}</article>`;
+}
+
+// Dibuja una gráfica de columnas (agrupadas y/o apiladas) y líneas en un solo eje Y.
+// g = { meses, series:[{key, nombre, color, tipo:'barra'|'linea', grupo}], valor(i,key), fmtEje, fmtValor,
+//       extra?(i) → [[etiqueta, texto]], etiqueta? (key de la serie cuyo último valor se rotula), yMax?, enteros? }
+function dibujarGrafica(g, caja) {
+  const W = Math.max(260, Math.floor(caja.clientWidth || 320));
+  const H = 220, m = { l: 46, r: 12, t: 16, b: 24 };
+  const pw = W - m.l - m.r, ph = H - m.t - m.b, n = g.meses.length;
+  const barras = g.series.filter((s) => s.tipo === "barra");
+  const lineas = g.series.filter((s) => s.tipo === "linea");
+  const grupos = [...new Set(barras.map((s) => s.grupo))];
+  const num = (i, key) => { const v = g.valor(i, key); return v == null ? null : Number(v); };
+  const pila = (i, gr) => barras.filter((s) => s.grupo === gr).reduce((a, s) => a + Math.max(0, num(i, s.key) || 0), 0);
+
+  // Rango del eje: incluye el 0 (columnas y montos). Con g.sinCero (tarifas como $/kWh) se ajusta a los datos
+  // para que las diferencias se vean; solo aplica a gráficas de líneas.
+  let vmin = g.sinCero ? Infinity : 0, vmax = g.sinCero ? -Infinity : (g.yMax ?? 0);
+  for (let i = 0; i < n; i++) {
+    grupos.forEach((gr) => { vmax = Math.max(vmax, pila(i, gr)); });
+    lineas.forEach((s) => { const v = num(i, s.key); if (v != null) { vmax = Math.max(vmax, v); vmin = Math.min(vmin, v); } });
+  }
+  if (!isFinite(vmin) || !isFinite(vmax)) { vmin = 0; vmax = 1; }
+  if (g.sinCero) { const holgura = (vmax - vmin) * 0.15 || Math.abs(vmax) * 0.1 || 1; vmin -= holgura; vmax += holgura; }
+  const sc = escalaY(vmin, vmax, !!g.enteros);
+  // Punto más alto de las marcas de un mes (para colocar rótulos sin encimarlos).
+  const cima = (i) => Math.max(0, ...grupos.map((gr) => pila(i, gr)), ...lineas.map((s) => num(i, s.key) ?? -Infinity));
+  const y = (v) => m.t + ph * (1 - (v - sc.lo) / (sc.hi - sc.lo));
+  const band = pw / n;
+  const cx = (i) => m.l + band * i + band / 2;
+  let svg = "";
+
+  // Rejilla y eje Y (líneas finas y discretas; el 0 es la base).
+  sc.ticks.forEach((t) => {
+    svg += `<line class="${t === 0 ? "base" : "grid"}" x1="${m.l}" x2="${W - m.r}" y1="${y(t)}" y2="${y(t)}"/>` +
+      `<text x="${m.l - 6}" y="${y(t) + 4}" text-anchor="end">${esc(g.fmtEje(t))}</text>`;
+  });
+  // Meses en el eje X (uno sí y uno no si no caben).
+  g.meses.forEach((mes, i) => {
+    if (band >= 24 || (n - 1 - i) % 2 === 0) svg += `<text x="${cx(i)}" y="${H - 6}" text-anchor="middle">${mesCorto(mes)}</text>`;
+  });
+
+  // Columnas: ≤ 24px, separación de 2px entre grupos y entre segmentos apilados, punta redondeada.
+  const ng = grupos.length;
+  if (ng) {
+    const bw = Math.max(3, Math.min(24, (band * 0.72 - 2 * (ng - 1)) / ng));
+    const gw = bw * ng + 2 * (ng - 1);
+    for (let i = 0; i < n; i++) grupos.forEach((gr, j) => {
+      const x = m.l + band * i + (band - gw) / 2 + j * (bw + 2);
+      const segs = barras.filter((s) => s.grupo === gr).map((s) => ({ s, v: Math.max(0, num(i, s.key) || 0) })).filter((o) => o.v > 0);
+      let base = 0;
+      segs.forEach((o, k) => {
+        const y1 = y(base + o.v), y0 = y(base) - (k > 0 ? 2 : 0), h = y0 - y1;
+        if (h > 0.5) svg += k === segs.length - 1
+          ? `<path d="${barraRedondeada(x, y1, bw, h, 4)}" fill="${o.s.color}"/>`
+          : `<rect x="${x}" y="${y1}" width="${bw}" height="${h}" fill="${o.s.color}"/>`;
+        base += o.v;
+      });
+    });
+  }
+  // Líneas de 2px con marcadores de 8px y anillo del color de la tarjeta.
+  lineas.forEach((s) => {
+    let d = "", pluma = false;
+    for (let i = 0; i < n; i++) {
+      const v = num(i, s.key);
+      if (v == null) { pluma = false; continue; }
+      d += `${pluma ? "L" : "M"}${cx(i)},${y(v)}`;
+      pluma = true;
+    }
+    if (d) svg += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    for (let i = 0; i < n; i++) { const v = num(i, s.key); if (v != null) svg += `<circle cx="${cx(i)}" cy="${y(v)}" r="4" fill="${s.color}" stroke="var(--card)" stroke-width="2"/>`; }
+  });
+  // Rótulo directo selectivo: solo el último valor de la serie principal.
+  if (g.etiqueta) {
+    const s = g.series.find((x) => x.key === g.etiqueta);
+    let i = n - 1;
+    while (i >= 0 && num(i, s.key) == null) i--;
+    if (i >= 0) {
+      // Encima de lo más alto de ese mes y del anterior (el texto se extiende hacia la izquierda), alineado al borde.
+      const v = num(i, s.key), arriba = Math.max(cima(i), i > 0 ? cima(i - 1) : 0);
+      const texto = (g.fmtEtiqueta || g.fmtValor)(v, i, s.key);
+      svg += `<text x="${Math.min(cx(i) + band / 2, W - m.r)}" y="${Math.max(11, y(Math.min(arriba, sc.hi)) - 6)}" text-anchor="end" style="fill:var(--txt);font-weight:600">${esc(texto)}</text>`;
+    }
+  }
+  // Retícula vertical y zonas de toque (todo el ancho del mes; más grandes que la marca).
+  svg += `<line class="cruz" x1="0" x2="0" y1="${m.t}" y2="${m.t + ph}" visibility="hidden"/>`;
+  for (let i = 0; i < n; i++) {
+    const resumen = `${mesAnio(g.meses[i])}: ` + g.series.map((s) => { const v = num(i, s.key); return `${s.nombre} ${v == null ? "—" : g.fmtValor(v, i, s.key)}`; }).join(", ");
+    svg += `<rect class="hit" data-i="${i}" x="${m.l + band * i}" y="${m.t}" width="${band}" height="${ph + m.b}" tabindex="0" aria-label="${esc(resumen)}"/>`;
+  }
+  caja.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-label="${esc(g.titulo)}">${svg}</svg><div class="viz-tip" hidden></div>`;
+
+  // Tooltip: el valor primero (fuerte) y el nombre después; se arma con textContent (datos de la base).
+  const tip = caja.querySelector(".viz-tip"), cruz = caja.querySelector(".cruz");
+  const mostrar = (i) => {
+    tip.replaceChildren();
+    const t = document.createElement("div");
+    t.className = "t";
+    t.textContent = mesAnio(g.meses[i]);
+    tip.append(t);
+    const fila = (color, valor, nombre) => {
+      const r = document.createElement("div"); r.className = "r";
+      const k = document.createElement("i"); if (color) k.style.background = color;
+      const b = document.createElement("b"); b.textContent = valor;
+      const sp = document.createElement("span"); sp.textContent = nombre;
+      r.append(k, b, sp);
+      tip.append(r);
+    };
+    g.series.forEach((s) => { const v = num(i, s.key); fila(s.color, v == null ? "—" : g.fmtValor(v, i, s.key), s.nombre); });
+    if (g.extra) g.extra(i).forEach(([e, txt]) => fila("", txt, e));
+    tip.hidden = false;
+    const x = cx(i);
+    cruz.setAttribute("x1", x); cruz.setAttribute("x2", x); cruz.setAttribute("visibility", "visible");
+    const tw = tip.offsetWidth;
+    tip.style.left = Math.max(0, Math.min(W - tw, x - tw / 2)) + "px";
+  };
+  const ocultar = () => { tip.hidden = true; cruz.setAttribute("visibility", "hidden"); };
+  caja.querySelectorAll(".hit").forEach((h) => {
+    const i = +h.dataset.i;
+    h.addEventListener("pointerenter", () => mostrar(i));
+    h.addEventListener("click", () => mostrar(i));
+    h.addEventListener("focus", () => mostrar(i));
+    h.addEventListener("blur", ocultar);
+  });
+  // En el celular el dedo "sale" al soltar: ahí el tooltip se queda hasta tocar otro mes.
+  caja.addEventListener("pointerleave", (e) => { if (e.pointerType !== "touch") ocultar(); });
+}
+
+function dibujarGraficas() {
+  estado.graficas.forEach((g, k) => { const c = document.querySelector(`[data-viz="${k}"]`); if (c) dibujarGrafica(g, c); });
+}
+// Al girar el celular o cambiar el tamaño de la ventana se vuelven a dibujar al nuevo ancho.
+window.addEventListener("resize", () => {
+  clearTimeout(dibujarGraficas._t);
+  dibujarGraficas._t = setTimeout(() => { if (estado.tab === "graficas") dibujarGraficas(); }, 200);
+});
+
+async function vistaGraficas() {
+  const esProp = estado.rol === "propietario";
+  const actual = primerDiaMesISO(), desde = mesMas(actual, -11);
+  const consultas = [db.from("v_metricas_mensuales").select("*").gte("mes", desde).lte("mes", actual).order("mes")];
+  if (esProp) consultas.push(
+    db.from("v_consumo_medidor").select("mes,medidor,monto,consumo,costo_unitario").eq("categoria", "Luz").gte("mes", desde).lte("mes", actual),
+    db.from("v_gasto_por_categoria").select("mes,categoria,tipo,monto").gte("mes", desde).lte("mes", actual),
+  );
+  const res = await Promise.all(consultas);
+  res.forEach((r) => { if (r.error) throw r.error; });
+  const met = res[0].data || [];
+  if (!met.length) { $("#contenido").innerHTML = '<p class="vacio">Aún no hay meses con datos.</p>'; return; }
+  const meses = met.map((x) => x.mes);
+  const S = (k) => `var(--s${k})`;
+  const gs = [];
+
+  // 1. Ingresos contra gastos y utilidad (solo propietario).
+  if (esProp) gs.push({
+    titulo: "Ingresos, gastos y utilidad",
+    subtitulo: "Columna izquierda: lo cobrado (renta + recargos). Derecha: gastos operativos. Las inversiones no restan.",
+    meses, valor: (i, k) => met[i][k], fmtEje: pesosCorto, fmtValor: (v) => dinero(v), etiqueta: "utilidad_operativa",
+    fmtEtiqueta: (v) => `Utilidad ${pesosCorto(v)}`,
+    series: [
+      { key: "utilidad_operativa", nombre: "Utilidad operativa", color: S(1), tipo: "linea" },
+      { key: "renta_cobrada", nombre: "Renta cobrada", color: S(2), tipo: "barra", grupo: "ingresos" },
+      { key: "recargos_cobrados", nombre: "Recargos cobrados", color: S(3), tipo: "barra", grupo: "ingresos" },
+      { key: "gastos_operativos", nombre: "Gastos operativos", color: S(4), tipo: "barra", grupo: "gastos" },
+    ],
+  });
+
+  // 2. Ocupación (ambos roles).
+  const totales = Math.max(...met.map((x) => Number(x.cuartos_totales) || 0));
+  gs.push({
+    titulo: "Ocupación", subtitulo: `Cuartos con renta vigente cada mes (de ${totales}).`,
+    meses, valor: (i, k) => met[i][k], enteros: true, yMax: totales,
+    fmtEje: (v) => String(v), fmtValor: (v, i) => `${v} de ${met[i].cuartos_totales}`, etiqueta: "cuartos_ocupados",
+    fmtEtiqueta: (v, i) => pctTxt(met[i].ocupacion_pct),
+    extra: (i) => [["Ocupación", pctTxt(met[i].ocupacion_pct)]],
+    series: [{ key: "cuartos_ocupados", nombre: "Cuartos ocupados", color: S(1), tipo: "barra", grupo: "o" }],
+  });
+
+  // 3. Cobranza (ambos roles): facturado contra cobrado, y lo vencido.
+  gs.push({
+    titulo: "Cobranza", subtitulo: "Renta facturada contra cobrada; la línea es lo vencido de cada mes.",
+    meses, valor: (i, k) => met[i][k], fmtEje: pesosCorto, fmtValor: (v) => dinero(v),
+    extra: (i) => [["% cobranza", pctTxt(met[i].pct_cobranza)]],
+    series: [
+      { key: "renta_facturada", nombre: "Facturada", color: S(1), tipo: "barra", grupo: "f" },
+      { key: "renta_cobrada", nombre: "Cobrada", color: S(2), tipo: "barra", grupo: "c" },
+      { key: "vencido", nombre: "Vencido", color: S(3), tipo: "linea" },
+    ],
+  });
+
+  if (esProp) {
+    // 4. Luz por medidor: monto y costo por kWh en DOS gráficas (escalas distintas: nunca doble eje).
+    const luz = res[1].data || [];
+    const medidores = [...new Set(luz.map((x) => x.medidor))].sort().slice(0, 8);
+    const filaLuz = (i, med) => luz.find((x) => x.mes === meses[i] && x.medidor === med);
+    const seriesLuz = medidores.map((med, j) => ({ key: med, nombre: `Medidor ${med}`, color: S(j + 1), tipo: "linea" }));
+    const sinLuz = medidores.length ? null : "Sin recibos de luz en estos meses.";
+    gs.push({
+      titulo: "Luz: costo por medidor", subtitulo: "Monto mensual del recibo de cada medidor.", vacio: sinLuz,
+      meses, series: seriesLuz, valor: (i, med) => filaLuz(i, med)?.monto ?? null, fmtEje: pesosCorto, fmtValor: (v) => dinero(v),
+    });
+    gs.push({
+      titulo: "Luz: costo por kWh", subtitulo: "Pesos por kWh de cada medidor (solo meses con consumo capturado).", vacio: sinLuz,
+      meses, series: seriesLuz, valor: (i, med) => filaLuz(i, med)?.costo_unitario ?? null, sinCero: true,
+      fmtEje: (v) => "$" + Number(v).toLocaleString("es-MX", { maximumFractionDigits: 2 }), fmtValor: (v) => MXN2.format(v),
+    });
+
+    // 5. Gasto por categoría: columnas apiladas. Máximo 7 categorías con color; el resto se junta en "Otras".
+    const gpc = res[2].data || [];
+    const total = {};
+    gpc.forEach((x) => { total[x.categoria] = (total[x.categoria] || 0) + Number(x.monto || 0); });
+    const cats = Object.keys(total).sort((a, b) => total[b] - total[a] || a.localeCompare(b));
+    const visibles = cats.length > 8 ? cats.slice(0, 7) : cats;
+    const otras = cats.filter((c) => !visibles.includes(c));
+    const montoCat = (i, cat) => {
+      const filas = gpc.filter((x) => x.mes === meses[i] && (cat === "__otras" ? otras.includes(x.categoria) : x.categoria === cat));
+      return filas.length ? filas.reduce((a, x) => a + Number(x.monto || 0), 0) : null;
+    };
+    gs.push({
+      titulo: "Gasto por categoría", subtitulo: "Gasto de cada mes por categoría (un recibo de varios meses cuenta su parte).",
+      vacio: cats.length ? null : "Sin gastos en estos meses.",
+      meses, valor: montoCat, fmtEje: pesosCorto, fmtValor: (v) => dinero(v),
+      series: [
+        ...visibles.map((c, j) => ({ key: c, nombre: c, color: S(j + 1), tipo: "barra", grupo: "g" })),
+        ...(otras.length ? [{ key: "__otras", nombre: "Otras", color: "var(--s-otros)", tipo: "barra", grupo: "g" }] : []),
+      ],
+    });
+  }
+
+  estado.graficas = gs;
+  $("#contenido").innerHTML = `<p class="suave">Últimos 12 meses: ${mesAnio(meses[0])} – ${mesAnio(meses[meses.length - 1])}. Toca un mes para ver sus valores.</p>
+    ${gs.map(tarjetaGrafica).join("")}`;
+  dibujarGraficas();
 }
 
 iniciar();
