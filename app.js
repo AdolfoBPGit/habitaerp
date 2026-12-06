@@ -562,23 +562,29 @@ async function detalleCuarto(c) {
 }
 
 // ---------- 6c. Revisión ----------
-// Fuente: v_revision (controles automáticos). Tipos: Error (algo está mal), Aviso (requiere atención),
-// Info (solo informativo; no cuenta como pendiente). Un resultado de 0 significa ✅.
-// Botón "Generar cargos": solo aparece si hay cuartos con vigencia sin cargo este mes; llama a
-// generar_cargos, que crea los cargos faltantes SIN duplicar los existentes.
+// Fuente: v_revision (versión ligera, 10_revision_ligera.sql) → n, control, hoja, tipo, resultado, estado.
+// Hoy son 3 controles: 1 renta contra vigencia (mes en curso y 2 anteriores, Error), 2 cuartos activos sin cargo
+// el mes anterior (Error) y 4 cuartos activos sin cargo este mes (Aviso). La pantalla funciona con cualquier
+// número de filas y NO agrega controles propios ni consulta vistas pesadas (v_pagos completa, fn_pronto_pago):
+// lo que se quitó vive en su pantalla (Cierre de mes, Cobranza, Medidores, Pronto Pago, Depósitos, Cuartos).
+// Tipos: Error (algo está mal), Aviso (requiere atención), Info (solo informativo; no cuenta como pendiente).
+// Un resultado de 0 significa ✅.
+// Botón "Generar cargos": solo aparece si la fila n = 4 tiene resultado > 0 (si la fila no llega, no se muestra);
+// llama a generar_cargos, que crea los cargos faltantes SIN duplicar los existentes.
 async function vistaRevision() {
   const { data, error } = await db.from("v_revision").select("*").order("n");
   if (error) throw error;
-  const sinCargoMes = (data || []).find((r) => r.n === 4);
-  const pendientes = (data || []).filter((r) => Number(r.resultado) > 0 && r.tipo !== "Info").length;
+  const filas = data || [];
+  const sinCargoMes = filas.find((r) => Number(r.n) === 4);
+  const pendientes = filas.filter((r) => Number(r.resultado) > 0 && r.tipo !== "Info").length;
   $("#contenido").innerHTML = `
     <div class="kpi"><small>Controles automáticos</small><b>${pendientes === 0 ? "✅ Todo en orden" : "⚠ " + pendientes + " por atender"}</b></div>
-    <div class="lista">${(data || []).map((r) => {
+    <div class="lista">${filas.map((r) => {
       const ok = Number(r.resultado) === 0;
       const cls = ok ? "ok" : r.tipo === "Error" ? "mal" : r.tipo === "Aviso" ? "aviso" : "info";
       return `<article class="tarjeta"><div class="fila"><div>${esc(r.control)}<br><span class="suave">${esc(r.hoja)} · ${esc(r.tipo)}</span></div>
-        <div style="text-align:right"><b>${r.resultado}</b><br><span class="etq ${cls}">${esc(r.estado)}</span></div></div></article>`;
-    }).join("")}</div>
+        <div style="text-align:right"><b>${esc(r.resultado)}</b><br><span class="etq ${cls}">${esc(r.estado)}</span></div></div></article>`;
+    }).join("") || '<p class="vacio">No hay controles que mostrar.</p>'}</div>
     ${sinCargoMes && Number(sinCargoMes.resultado) > 0 ? `<div class="acciones"><button class="btn primario" id="gen-cargos">Generar cargos de ${mesAnio(primerDiaMesISO())}</button></div>` : ""}`;
   const g = $("#gen-cargos");
   if (g) g.onclick = async () => {

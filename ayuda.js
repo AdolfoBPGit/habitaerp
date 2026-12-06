@@ -150,7 +150,7 @@ window.AYUDA = {
     },
     {
      "tipo": "li",
-     "texto": "El teléfono (10 dígitos), las notas y el depósito de un inquilino se corrigen en Más › Inquilinos › Editar datos."
+     "texto": "Para corregir el teléfono (10 dígitos), las notas o el depósito de un inquilino, ve a Más › Inquilinos › Editar datos."
     },
     {
      "tipo": "li",
@@ -293,7 +293,7 @@ window.AYUDA = {
     },
     {
      "tipo": "li",
-     "texto": "Revisión también muestra controles automáticos de calidad de los datos. Si alguno marca algo por corregir, atiéndelo o avisa al propietario."
+     "texto": "Revisión muestra tres controles: pagos cuya renta no coincide con su vigencia (últimos 3 meses), cuartos sin cargo el mes anterior y cuartos sin cargo este mes. Si alguno marca algo, corrígelo con Generar cargos o avisa al propietario."
     },
     {
      "tipo": "aviso",

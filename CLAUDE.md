@@ -26,7 +26,7 @@ PWA de control de rentas de 20 cuartos para estudiantes (edificios A y B). La us
 La app obtiene el rol con `rpc("rol_actual")` y debe ocultar lo que el rol no puede usar (la base lo impide de todos modos).
 
 ## Contrato con la base de datos (Fase 1 · ya en uso)
-Vistas: `v_cobranza` (desde Fase 3 la pantalla usa `v_seguimiento_cobranza`), `v_pagos`, `v_vigencia_actual`, `v_resumen_cobranza`, `v_revision`. Tabla: `metodos_pago`.
+Vistas: `v_cobranza` (desde Fase 3 la pantalla usa `v_seguimiento_cobranza`), `v_pagos`, `v_vigencia_actual`, `v_resumen_cobranza`, `v_revision` (3 controles desde `10_revision_ligera.sql`). Tabla: `metodos_pago`.
 Funciones: `rol_actual()`, `registrar_pago(p_cuarto, p_periodo, p_fecha, p_metodo, p_pago_id)` (`p_pago_id` opcional; obligatorio en la práctica si hay relevo de inquilinos, ver Fase 2), `generar_cargos(p_periodo)`.
 Nota: `v_cobranza` tiene la columna nueva `pago_id` (al final) desde `06_fase2.sql`.
 
@@ -153,6 +153,13 @@ Reglas (las aplica la base; muestra sus mensajes con `falla(error)`):
 - Pantalla "Ayuda" (menú Más, todos los roles): lista de secciones desplegables y un buscador que filtra por título y texto. Mostrar solo las secciones cuyo `roles` incluya el rol de `rol_actual()`. `p` = párrafo, `li` = viñeta, `aviso` = recuadro destacado con la etiqueta "Importante".
 - `ayuda.js` se carga con `<script src="ayuda.js">` antes de `app.js` y se agrega a `SHELL` en `sw.js` para que funcione sin conexión.
 - Si cambia una regla, el texto se actualiza en `ayuda.js` (y en el PDF `docs/HabitaERP Guia del administrador.pdf`); el contenido se pide en el chat de Claude, no se improvisa.
+
+### Revisión (versión ligera · requiere `10_revision_ligera.sql`)
+`from("v_revision")` → `n, control, hoja, tipo, resultado, estado`. Desde `10_revision_ligera.sql` devuelve **solo 3 filas**, con estos números: `1` renta contra vigencia (mes en curso y 2 anteriores, tipo Error), `2` cuartos activos sin cargo el mes anterior (Error) y `4` cuartos activos sin cargo este mes (Aviso).
+- **No cambies la numeración**: el botón "Generar cargos del mes" aparece cuando la fila `n = 4` tiene `resultado > 0` (la pantalla ya lo hace así, sin cambios). Si falta esa fila, no debe fallar: simplemente no se muestra el botón.
+- La pantalla debe funcionar con cualquier número de filas (3 hoy). No agregues controles nuevos en JavaScript ni vuelvas a pedir otras vistas pesadas aquí (`v_pagos` completa, `fn_pronto_pago`): fue lo que la hacía lenta.
+- Lo que se quitó vive en otras pantallas: meses sin cerrar → Cierre de mes (`recomendado_cerrar`); deudas antiguas → Cobranza (`requiere_seguimiento`); consumo anormal → Medidores (`alerta`); historial previo de Pronto Pago → panel de Pronto Pago (estado `Incompleto`); depósitos faltantes → Depósitos; cuartos vacíos → Cuartos. Si piden un aviso nuevo, hazlo en la pantalla correspondiente.
+- Textos de la pantalla: título "Controles automáticos"; el resumen cuenta como pendientes los controles con `resultado > 0` y `tipo` distinto de `Info`.
 
 ### Alta de inquilinos
 Los campos del formulario son los de `alta_inquilino` (arriba). **No agregar** contacto de emergencia, correo ni escuela. Para mover a un inquilino de cuarto usa `cambiar_cuarto` (siguiente sección).
