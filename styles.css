@@ -121,6 +121,14 @@ tr.alerta td { color: var(--rojo); background: var(--rojo-claro); font-weight: 6
 .viz-tip .t { flex-basis: 100%; }
 .viz-tip .r svg { flex: none; }
 .viz-leyenda svg { vertical-align: -2px; margin-right: 4px; }
+/* Leyenda tocable de los medidores de luz: cada elemento resalta su medidor (al menos 44 px de alto) */
+.viz-leyenda.resaltable { gap: 4px; }
+.leyenda-btn { min-height: 44px; padding: 0 10px; display: inline-flex; align-items: center; gap: 2px;
+  background: none; border: 1px solid transparent; border-radius: 8px; color: var(--suave); font: inherit; cursor: pointer; }
+.leyenda-btn[aria-pressed="true"] { border-color: var(--borde); background: var(--bg); color: var(--txt); font-weight: 600; }
+.viz-leyenda.resaltable:has([aria-pressed="true"]) .leyenda-btn[aria-pressed="false"] { opacity: .55; }
+/* Código del medidor al final de cada línea (texto en color de texto, no del medidor) */
+.viz .etq-serie { fill: var(--txt); font-size: 11px; font-weight: 600; }
 /* Cifra destacada de una gráfica (p. ej. Vencido en Cobranza) */
 .viz-destacado { margin: 6px 0 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .viz-destacado b { font-size: 1.25rem; }

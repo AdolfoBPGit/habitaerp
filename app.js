@@ -1678,7 +1678,7 @@ function modalEditarEstancia(e) {
 // Las gráficas se dibujan al ancho real de la pantalla (para que el texto no se encoja en el celular).
 
 // Paleta única por concepto (ver styles.css). Luz/Agua/Internet tienen color propio en Gasto por categoría;
-// los medidores de luz usan una escala del mismo tono (naranja de Luz) más un marcador distinto cada uno.
+// los medidores de luz NO usan esta paleta: tienen su propio objeto COLORES_MEDIDORES (abajo) y un marcador cada uno.
 const COLORES_GRAFICAS = {
   cobrado: "var(--g-cobrado)",          // Renta cobrada / ingresos: verde
   facturada: "var(--g-facturada)",      // Renta facturada: gris azulado
@@ -1695,6 +1695,38 @@ const COLORES_GRAFICAS = {
 };
 // Marcador de cada medidor (en la línea, en la leyenda y en el detalle): círculo, cuadro, rombo y triángulo.
 const MARCADORES = ["circulo", "cuadro", "rombo", "triangulo"];
+
+// Colores de los medidores de luz (solo las dos gráficas de Luz). Cada medidor conocido tiene su color fijo,
+// en tema claro y en tema oscuro (versión más clara). Un medidor nuevo toma el siguiente color libre de
+// "respaldo", sin repetir ninguno ya usado. El color sigue al medidor, no a su posición en la lista.
+const COLORES_MEDIDORES = {
+  conocidos: {
+    "645": { claro: "#0072B2", oscuro: "#56B4E9" },
+    "646": { claro: "#009E73", oscuro: "#2FC4A0" },
+    "688": { claro: "#CC79A7", oscuro: "#E7A3C9" },
+    "689": { claro: "#E69F00", oscuro: "#F5B83D" },
+  },
+  respaldo: [
+    { claro: "#D55E00", oscuro: "#F08A4B" },
+    { claro: "#56B4E9", oscuro: "#A9C8F5" }, // en oscuro no repite el #56B4E9 del 645
+    { claro: "#F0E442", oscuro: "#F0E442" },
+    { claro: "#999999", oscuro: "#B0B0B0" },
+  ],
+};
+const temaOscuro = () => window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+
+// Asigna a cada medidor su par de colores {claro, oscuro}: los conocidos el suyo; los nuevos, en orden,
+// el primer color de respaldo que no esté ya en uso.
+function coloresMedidores(medidores) {
+  const usados = new Set(medidores.map((m) => COLORES_MEDIDORES.conocidos[m]?.claro).filter(Boolean));
+  const libres = COLORES_MEDIDORES.respaldo.filter((p) => !usados.has(p.claro));
+  const asignado = {};
+  let k = 0;
+  medidores.forEach((m) => {
+    asignado[m] = COLORES_MEDIDORES.conocidos[m] || libres[k++] || COLORES_MEDIDORES.respaldo[(k++) % COLORES_MEDIDORES.respaldo.length];
+  });
+  return asignado;
+}
 
 const pesosCorto = (n) => {
   const v = Number(n) || 0, a = Math.abs(v), s = v < 0 ? "−" : "";
@@ -1733,16 +1765,22 @@ function marcadorSVG(forma, x, y, r, relleno, borde, grosor) {
 // Muestra de color para leyenda y detalle: línea con su marcador, o cuadrito para columnas.
 function muestraSerie(s) {
   if (s.tipo === "linea") {
-    return `<svg width="18" height="12" aria-hidden="true"><line x1="0" x2="18" y1="6" y2="6" stroke="${s.color}" stroke-width="2"/>` +
-      (s.marcador ? marcadorSVG(s.marcador, 9, 6, 3.5, s.color, "var(--card)", 1) : "") + "</svg>";
+    // Medidores de luz: marcador un poco más grande con borde de 1.5 px del color de la tarjeta.
+    const r = s.par ? 4.5 : 3.5, borde = s.par ? 1.5 : 1, alto = s.par ? 14 : 12, ancho = s.par ? 20 : 18;
+    return `<svg width="${ancho}" height="${alto}" aria-hidden="true"><line x1="0" x2="${ancho}" y1="${alto / 2}" y2="${alto / 2}" stroke="${s.color}" stroke-width="2"/>` +
+      (s.marcador ? marcadorSVG(s.marcador, ancho / 2, alto / 2, r, s.color, "var(--card)", borde) : "") + "</svg>";
   }
   return `<svg width="12" height="12" aria-hidden="true"><rect width="10" height="10" y="1" rx="2" fill="${s.color}"/></svg>`;
 }
 
 // Tarjeta de una gráfica: título, subtítulo, cifra destacada, leyenda, lienzo (se dibuja después) y tabla.
 function tarjetaGrafica(g, k) {
+  // En las gráficas de medidores cada elemento de la leyenda es un botón (≥ 44 px) que resalta ese medidor.
+  const itemLeyenda = (s) => g.resaltable
+    ? `<button type="button" class="leyenda-btn" data-k="${k}" data-serie="${esc(s.key)}" aria-pressed="${g.resaltado === s.key}">${muestraSerie(s)}${esc(s.nombre)}</button>`
+    : `<span>${muestraSerie(s)}${esc(s.nombre)}</span>`;
   const leyenda = g.series.length >= 2
-    ? `<div class="viz-leyenda">${g.series.map((s) => `<span>${muestraSerie(s)}${esc(s.nombre)}</span>`).join("")}</div>` : "";
+    ? `<div class="viz-leyenda${g.resaltable ? " resaltable" : ""}">${g.series.map(itemLeyenda).join("")}</div>` : "";
   const extras = g.extra ? g.extra(0).map(([e]) => e) : [];
   const tabla = `<details><summary>Ver tabla</summary><div class="tabla-scroll"><table>
     <thead><tr><th>Mes</th>${g.series.map((s) => `<th class="num">${esc(s.nombre)}</th>`).join("")}${extras.map((e) => `<th class="num">${esc(e)}</th>`).join("")}</tr></thead>
@@ -1761,7 +1799,8 @@ function tarjetaGrafica(g, k) {
 function dibujarGrafica(g, caja) {
   const W = Math.max(260, Math.floor(caja.clientWidth || 320));
   const iC = g.iCurso ?? -1;
-  const H = 230, m = { l: 46, r: 12, t: g.totalPila ? 22 : 16, b: iC >= 0 ? 34 : 24 };
+  // Las gráficas de medidores dejan espacio a la derecha para la etiqueta corta de cada línea.
+  const H = 230, m = { l: 46, r: g.resaltable ? 36 : 12, t: g.totalPila ? 22 : 16, b: iC >= 0 ? 34 : 24 };
   const pw = W - m.l - m.r, ph = H - m.t - m.b, n = g.meses.length;
   const barras = g.series.filter((s) => s.tipo === "barra");
   const lineas = g.series.filter((s) => s.tipo === "linea");
@@ -1824,8 +1863,15 @@ function dibujarGrafica(g, caja) {
   }
   // Líneas de 2px; el tramo hacia el mes en curso va punteado. Marcadores de 8px (forma según la serie) con
   // anillo del color de la tarjeta; el del mes en curso va hueco.
+  // Gráficas de medidores (g.resaltable): halo del color de la tarjeta bajo cada línea (se ve el cruce donde
+  // dos valores coinciden), marcador más grande con borde de 1.5 px, etiqueta con el código al final de la línea
+  // y, si hay un medidor resaltado, los demás al 25 % y el resaltado dibujado encima.
+  const med = !!g.resaltable;
+  const rMarca = med ? 5 : 4, bordeMarca = med ? 1.5 : 2;
+  const capas = {}; // svg de cada serie (se ordena al final para poner encima la resaltada)
+  const etiquetas = [];
   lineas.forEach((s) => {
-    let d = "", pluma = false, ultimoCerrado = null;
+    let d = "", pluma = false, ultimoCerrado = null, out = "";
     for (let i = 0; i < n; i++) {
       const v = num(i, s.key);
       if (i === iC) continue;
@@ -1834,19 +1880,48 @@ function dibujarGrafica(g, caja) {
       pluma = true;
       if (i === iC - 1) ultimoCerrado = v;
     }
-    if (d) svg += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
     const vC = iC >= 0 ? num(iC, s.key) : null;
-    if (vC != null && ultimoCerrado != null) {
-      svg += `<path d="M${cx(iC - 1)},${y(ultimoCerrado)}L${cx(iC)},${y(vC)}" fill="none" stroke="${s.color}" stroke-width="2" stroke-dasharray="4 3" stroke-linecap="round"/>`;
+    const dC = vC != null && ultimoCerrado != null ? `M${cx(iC - 1)},${y(ultimoCerrado)}L${cx(iC)},${y(vC)}` : "";
+    if (med) {
+      const halo = (dd) => `<path d="${dd}" fill="none" stroke="var(--card)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>`;
+      if (d) out += halo(d);
+      if (dC) out += halo(dC);
     }
+    if (d) out += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    if (dC) out += `<path d="${dC}" fill="none" stroke="${s.color}" stroke-width="2" stroke-dasharray="4 3" stroke-linecap="round"/>`;
+    let ultimo = -1;
     for (let i = 0; i < n; i++) {
       const v = num(i, s.key);
       if (v == null) continue;
-      svg += i === iC
-        ? marcadorSVG(s.marcador || "circulo", cx(i), y(v), 4, "var(--card)", s.color, 2)
-        : marcadorSVG(s.marcador || "circulo", cx(i), y(v), 4, s.color, "var(--card)", 2);
+      ultimo = i;
+      out += i === iC
+        ? marcadorSVG(s.marcador || "circulo", cx(i), y(v), rMarca, "var(--card)", s.color, 2)
+        : marcadorSVG(s.marcador || "circulo", cx(i), y(v), rMarca, s.color, "var(--card)", bordeMarca);
     }
+    capas[s.key] = out;
+    if (med && ultimo >= 0) etiquetas.push({ key: s.key, texto: s.corto || s.nombre, x: cx(ultimo) + rMarca + 4, y: y(num(ultimo, s.key)) });
   });
+  if (med) {
+    // Etiquetas: ordenadas de arriba abajo; si dos quedan a menos de 12 px se separan verticalmente,
+    // y si la última se sale por abajo se suben todas lo necesario.
+    etiquetas.sort((a, b) => a.y - b.y);
+    for (let k = 1; k < etiquetas.length; k++) etiquetas[k].y = Math.max(etiquetas[k].y, etiquetas[k - 1].y + 12);
+    const tope = m.t + ph;
+    if (etiquetas.length && etiquetas[etiquetas.length - 1].y > tope) {
+      const sube = etiquetas[etiquetas.length - 1].y - tope;
+      etiquetas.forEach((e) => { e.y -= sube; });
+    }
+    etiquetas.forEach((e) => {
+      capas[e.key] += `<text class="etq-serie" x="${e.x}" y="${e.y + 4}">${esc(e.texto)}</text>`;
+    });
+  }
+  // Orden de dibujo: las demás primero (al 25 % si hay resalte) y la resaltada al final, encima de todas.
+  const hayResalte = med && g.resaltado != null && capas[g.resaltado] != null;
+  lineas.forEach((s) => {
+    if (hayResalte && s.key === g.resaltado) return;
+    svg += hayResalte ? `<g opacity="0.25">${capas[s.key]}</g>` : capas[s.key];
+  });
+  if (hayResalte) svg += capas[g.resaltado];
   // Rótulo directo selectivo: solo el último valor de la serie principal.
   if (g.etiqueta) {
     const s = g.series.find((x) => x.key === g.etiqueta);
@@ -1917,10 +1992,40 @@ function cerrarDetalles(excepto) {
 // Tocar fuera de las zonas de un mes cierra el detalle.
 document.addEventListener("pointerdown", (e) => {
   if (!e.target.closest || !e.target.closest(".viz .hit, .viz .viz-tip")) cerrarDetalles(null);
+  // Tocar fuera de la leyenda y del área de la gráfica quita el resalte de medidor.
+  if (estado.tab === "graficas" && (!e.target.closest || !e.target.closest(".leyenda-btn, .viz"))) quitarResaltes();
 });
+
+// Resalte de un medidor (gráficas de Luz): actualiza la leyenda y vuelve a dibujar solo esa gráfica.
+function resaltarSerie(k, key) {
+  const g = (estado.graficas || [])[k];
+  if (!g || !g.resaltable) return;
+  g.resaltado = g.resaltado === key ? null : key; // tocarlo otra vez lo quita
+  document.querySelectorAll(`.leyenda-btn[data-k="${k}"]`).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.serie === g.resaltado)));
+  const c = document.querySelector(`[data-viz="${k}"]`);
+  if (c) dibujarGrafica(g, c);
+}
+function quitarResaltes() {
+  (estado.graficas || []).forEach((g, k) => { if (g.resaltable && g.resaltado != null) resaltarSerie(k, g.resaltado); });
+}
 
 function dibujarGraficas() {
   estado.graficas.forEach((g, k) => { const c = document.querySelector(`[data-viz="${k}"]`); if (c) dibujarGrafica(g, c); });
+}
+// Pinta las tarjetas (con su leyenda) y dibuja las gráficas con los datos ya leídos (no vuelve a consultar).
+function pintarGraficas() {
+  const gs = estado.graficas, meses = gs[0].meses;
+  const rango = `${mesAnio(meses[0])} – ${mesAnio(meses[meses.length - 1])}`;
+  $("#contenido").innerHTML = `<p class="suave">${meses.length < 12 ? `${meses.length} meses con datos` : "Últimos 12 meses"}: ${rango}. Toca un mes para ver su detalle.</p>
+    ${gs.map(tarjetaGrafica).join("")}`;
+  $("#contenido").querySelectorAll(".leyenda-btn").forEach((b) => b.addEventListener("click", () => resaltarSerie(+b.dataset.k, b.dataset.serie)));
+  dibujarGraficas();
+}
+// Al cambiar el tema del sistema, los medidores toman su color de ese tema (los demás usan variables CSS).
+if (window.matchMedia) {
+  const mq = window.matchMedia("(prefers-color-scheme: dark)");
+  const alCambiar = () => { if (estado.tab === "graficas" && estado.graficas?.length) pintarGraficas(); };
+  if (mq.addEventListener) mq.addEventListener("change", alCambiar); else if (mq.addListener) mq.addListener(alCambiar);
 }
 // Al girar el celular o cambiar el tamaño de la ventana se vuelven a dibujar al nuevo ancho.
 window.addEventListener("resize", () => {
@@ -1988,22 +2093,27 @@ async function vistaGraficas() {
 
   if (esProp) {
     // 4. Luz por medidor: monto y costo por kWh en DOS gráficas (escalas distintas: nunca doble eje).
-    // Cada medidor: un paso de la escala naranja de Luz + su propio marcador (no depende solo del color).
+    // Cada medidor: su color de COLORES_MEDIDORES (según el tema) + su propio marcador (no depende solo del color).
+    // Leyenda tocable para resaltar un medidor (g.resaltable) y etiqueta con el código al final de cada línea.
     const luz = res[1].data || [];
     const medidores = [...new Set(luz.map((x) => x.medidor))].sort();
     const filaLuz = (i, med) => luz.find((x) => x.mes === meses[i] && x.medidor === med);
-    const seriesLuz = medidores.map((med, j) => ({
-      key: med, nombre: `Medidor ${med}`, tipo: "linea",
-      color: C.medidores[j % C.medidores.length], marcador: MARCADORES[j % MARCADORES.length],
+    const pares = coloresMedidores(medidores);
+    const seriesLuz = () => medidores.map((med, j) => ({
+      key: med, nombre: `Medidor ${med}`, corto: String(med), tipo: "linea", par: pares[med],
+      get color() { return temaOscuro() ? this.par.oscuro : this.par.claro; },
+      marcador: MARCADORES[j % MARCADORES.length],
     }));
     const sinLuz = medidores.length ? null : "Sin recibos de luz en estos meses.";
     gs.push({
-      titulo: "Luz: costo por medidor", subtitulo: "Monto mensual del recibo de cada medidor.", vacio: sinLuz,
-      meses, series: seriesLuz, valor: (i, med) => filaLuz(i, med)?.monto ?? null, fmtEje: pesosCorto, fmtValor: (v) => dinero(v),
+      titulo: "Luz: costo por medidor", subtitulo: "Monto mensual del recibo de cada medidor. Toca un medidor en la leyenda para resaltarlo.", vacio: sinLuz,
+      resaltable: true, resaltado: null,
+      meses, series: seriesLuz(), valor: (i, med) => filaLuz(i, med)?.monto ?? null, fmtEje: pesosCorto, fmtValor: (v) => dinero(v),
     });
     gs.push({
       titulo: "Luz: costo por kWh", subtitulo: "Pesos por kWh de cada medidor (solo meses con consumo capturado).", vacio: sinLuz,
-      meses, series: seriesLuz.map((s) => ({ ...s })), valor: (i, med) => filaLuz(i, med)?.costo_unitario ?? null, sinCero: true,
+      resaltable: true, resaltado: null,
+      meses, series: seriesLuz(), valor: (i, med) => filaLuz(i, med)?.costo_unitario ?? null, sinCero: true,
       fmtEje: (v) => "$" + Number(v).toFixed(2), fmtValor: (v) => MXN2.format(v),
     });
 
@@ -2040,10 +2150,7 @@ async function vistaGraficas() {
   });
 
   estado.graficas = gs;
-  const rango = `${mesAnio(meses[0])} – ${mesAnio(meses[meses.length - 1])}`;
-  $("#contenido").innerHTML = `<p class="suave">${meses.length < 12 ? `${meses.length} meses con datos` : "Últimos 12 meses"}: ${rango}. Toca un mes para ver su detalle.</p>
-    ${gs.map(tarjetaGrafica).join("")}`;
-  dibujarGraficas();
+  pintarGraficas();
 }
 
 // ---------- 7h. Respaldo (solo propietario) ----------
