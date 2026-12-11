@@ -16,8 +16,11 @@ PWA de control de rentas de 20 cuartos para estudiantes (edificios A y B). La us
 6. Si cambias `app.js`, `styles.css` o `index.html`, **sube `VERSION` en `sw.js`** para que los celulares tomen la versión nueva.
 7. Mobile-first (se usa en Android y laptop), con tema claro/oscuro. Botones de al menos 44 px de alto.
 8. Si falta una vista, función o permiso en la base, **no lo simules en la app**: dilo y pide al propietario el script SQL (se diseña en el chat de Claude).
-9. Los periodos se muestran con mes completo en Cobranza, Registrar pago, Pagos y Cierre de mes; las gráficas conservan mes abreviado.
-10. Registrar pago abre con método Transferencia por defecto.
+
+## Presentación (acordado en diciembre 2026)
+- Los periodos se muestran con **mes completo** ("diciembre 2026") en Cobranza, Registrar pago, Pagos y Cierre de mes. Las gráficas y las tablas anchas conservan el mes abreviado por espacio.
+- "Registrar pago" abre con el método **Transferencia** preseleccionado (el 97 % de los pagos); se puede cambiar. Al editar un pago ya guardado se conserva su método.
+- La tarjeta "Pendientes" de Cobranza muestra la cantidad de cargos y el monto total a la fecha de hoy con recargo incluido (suma de lo que muestra cada tarjeta).
 
 ## Archivos
 `index.html` (estructura) · `app.js` (login, consultas, captura) · `ayuda.js` (textos de la pantalla Ayuda) · `styles.css` · `config.js` · `sw.js` y `manifest.webmanifest` (instalación y arranque) · `icons/` · `docs/` (reglas de negocio .docx).
@@ -28,7 +31,7 @@ PWA de control de rentas de 20 cuartos para estudiantes (edificios A y B). La us
 La app obtiene el rol con `rpc("rol_actual")` y debe ocultar lo que el rol no puede usar (la base lo impide de todos modos).
 
 ## Contrato con la base de datos (Fase 1 · ya en uso)
-Vistas: `v_cobranza` (desde Fase 3 la pantalla usa `v_seguimiento_cobranza`), `v_pagos`, `v_vigencia_actual`, `v_resumen_cobranza`, `v_revision` (3 controles desde `10_revision_ligera.sql`). Tabla: `metodos_pago`.
+Vistas: `v_cobranza` (desde Fase 3 la pantalla usa `v_seguimiento_cobranza`), `v_pagos`, `v_vigencia_actual`, `v_resumen_cobranza`, `v_revision` (3 controles desde `10_revision_ligera.sql`; se muestran en Cobranza y Cierre de mes, ya no hay pantalla Revisión). Tabla: `metodos_pago`.
 Funciones: `rol_actual()`, `registrar_pago(p_cuarto, p_periodo, p_fecha, p_metodo, p_pago_id)` (`p_pago_id` opcional; obligatorio en la práctica si hay relevo de inquilinos, ver Fase 2), `generar_cargos(p_periodo)`.
 Nota: `v_cobranza` tiene la columna nueva `pago_id` (al final) desde `06_fase2.sql`.
 
@@ -156,12 +159,13 @@ Reglas (las aplica la base; muestra sus mensajes con `falla(error)`):
 - `ayuda.js` se carga con `<script src="ayuda.js">` antes de `app.js` y se agrega a `SHELL` en `sw.js` para que funcione sin conexión.
 - Si cambia una regla, el texto se actualiza en `ayuda.js` (y en el PDF `docs/HabitaERP Guia del administrador.pdf`); el contenido se pide en el chat de Claude, no se improvisa.
 
-### Revisión (versión ligera · requiere `10_revision_ligera.sql`)
-`from("v_revision")` → `n, control, hoja, tipo, resultado, estado`. Desde `10_revision_ligera.sql` devuelve **solo 3 filas**, con estos números: `1` renta contra vigencia (mes en curso y 2 anteriores, tipo Error), `2` cuartos activos sin cargo el mes anterior (Error) y `4` cuartos activos sin cargo este mes (Aviso).
-- **No cambies la numeración**: el botón "Generar cargos del mes" aparece cuando la fila `n = 4` tiene `resultado > 0` (la pantalla ya lo hace así, sin cambios). Si falta esa fila, no debe fallar: simplemente no se muestra el botón.
-- La pantalla debe funcionar con cualquier número de filas (3 hoy). No agregues controles nuevos en JavaScript ni vuelvas a pedir otras vistas pesadas aquí (`v_pagos` completa, `fn_pronto_pago`): fue lo que la hacía lenta.
-- Lo que se quitó vive en otras pantallas: meses sin cerrar → Cierre de mes (`recomendado_cerrar`); deudas antiguas → Cobranza (`requiere_seguimiento`); consumo anormal → Medidores (`alerta`); historial previo de Pronto Pago → panel de Pronto Pago (estado `Incompleto`); depósitos faltantes → Depósitos; cuartos vacíos → Cuartos. Si piden un aviso nuevo, hazlo en la pantalla correspondiente.
-- Textos de la pantalla: título "Controles automáticos"; el resumen cuenta como pendientes los controles con `resultado > 0` y `tipo` distinto de `Info`.
+### Controles automáticos (antes pantalla "Revisión" · requiere `10_revision_ligera.sql`)
+**La pantalla y la pestaña "Revisión" ya no existen.** Sus 3 controles se muestran donde se usan. La vista `v_revision` se conserva sin cambios y devuelve **solo 3 filas** (`n, control, hoja, tipo, resultado, estado`): `1` renta contra vigencia (mes en curso y 2 anteriores, tipo Error), `2` cuartos activos sin cargo el mes anterior (Error) y `4` cuartos activos sin cargo este mes (Aviso).
+- **Cobranza (administrador y propietario):** si la fila `n = 4` tiene `resultado > 0`, mostrar arriba un aviso "N cuarto(s) sin cargo este mes" con el botón **Generar cargos** (`rpc("generar_cargos", {p_periodo})` con el primer día del mes en curso; pedir confirmación, refrescar la lista al terminar y no mostrar el aviso si `resultado = 0` o si la fila no existe). Consultar con `from("v_revision").select("*").eq("n", 4)`.
+- **Cierre de mes (solo propietario):** arriba de la lista de meses, un bloque "Controles automáticos" con las filas `n = 1` y `n = 2` (`control`, `resultado`, `tipo`). Si `resultado > 0` se muestran como advertencia (Error en rojo); si es 0, ✅. **Son advertencias, no bloquean el cierre**: la base ya valida lo que debe impedir. Si el rol es administrador esta pantalla no existe, así que no se consultan.
+- No agregues controles nuevos en JavaScript ni vuelvas a pedir vistas pesadas (`v_pagos` completa, `fn_pronto_pago`) para esto: fue lo que hacía lenta la antigua pantalla.
+- Lo que se quitó antes vive en otras pantallas: meses sin cerrar → Cierre de mes (`recomendado_cerrar`); deudas antiguas → Cobranza (`requiere_seguimiento`); consumo anormal → Medidores (`alerta`); historial previo de Pronto Pago → panel de Pronto Pago (estado `Incompleto`); depósitos faltantes → Depósitos; cuartos vacíos → Cuartos. Si piden un aviso nuevo, hazlo en la pantalla correspondiente.
+- Navegación: sin la pestaña Revisión quedan Cobranza, Pagos, Cuartos y Más. Una ruta o enlace antiguo a `revision` debe llevar a Cobranza.
 
 ### Alta de inquilinos
 Los campos del formulario son los de `alta_inquilino` (arriba). **No agregar** contacto de emergencia, correo ni escuela. Para mover a un inquilino de cuarto usa `cambiar_cuarto` (siguiente sección).
@@ -186,7 +190,7 @@ Gráficas con SVG/canvas propios o una librería desde CDN con versión fija (cd
 ## Orden sugerido de la Fase 2 (acordado)
 1. Gastos · 2. Medidores · 3. Cierre y reapertura de mes · 4. Pronto Pago · 5. Alta y edición de inquilinos y estancias · 6. Gráficas y métricas · 7. Respaldo.
 Las reglas de cada módulo ya están decididas (ver arriba): no las reabras ni las cambies sin preguntar al propietario.
-Una pestaña o sección por módulo; mantener las 4 pestañas actuales y agregar un menú "Más" para lo nuevo. Probar cada módulo antes de seguir con el siguiente.
+Una pestaña o sección por módulo; mantener las pestañas Cobranza, Pagos y Cuartos (la de Revisión se eliminó) y un menú "Más" para lo nuevo. Probar cada módulo antes de seguir con el siguiente.
 
 ## Cómo probar sin tocar datos reales
 Los datos reales están en Supabase. Para probar la interfaz sin conexión se puede sustituir `window.supabase` por un cliente simulado (ver el patrón de pruebas con Playwright: un `mock.js` con datos de ejemplo). No crees ni borres datos reales durante las pruebas.

@@ -157,11 +157,12 @@ document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("cli
 // Cambia de pestaña y carga su contenido. Cualquier error de consulta se muestra como aviso rojo.
 // Los módulos de la Fase 2 (Gastos, …) se abren desde "Más"; mientras están abiertos se resalta "Más".
 function irA(tab) {
+  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio, ayuda: vistaAyuda };
+  if (!vistas[tab]) tab = "cobranza"; // ruta antigua o desconocida (p. ej. "revision")
   estado.tab = tab;
-  const PRINCIPALES = ["cobranza", "pagos", "cuartos", "revision"];
+  const PRINCIPALES = ["cobranza", "pagos", "cuartos"];
   const marcada = PRINCIPALES.includes(tab) ? tab : "mas";
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("activa", b.dataset.tab === marcada));
-  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, revision: vistaRevision, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio, ayuda: vistaAyuda };
   $("#contenido").innerHTML = '<p class="vacio">Cargando…</p>';
   vistas[tab]().catch(falla);
 }
@@ -198,7 +199,7 @@ async function vistaCobranza() {
   const porCuartoMes = {};
   filas.forEach((f) => { const k = f.cuarto + "|" + f.periodo; porCuartoMes[k] = (porCuartoMes[k] || 0) + 1; });
 
-  let html = `<div class="kpis">
+  let html = `<div id="sin-cargo"></div><div class="kpis">
     <div class="kpi"><small>Vencidos</small><b>${esc(s.vencidos ?? 0)}</b><small>${dinero(s.monto_vencido)}</small></div>
     <div class="kpi${Number(s.requieren_seguimiento) > 0 ? " kpi-alerta" : ""}"><small>Requieren seguimiento</small><b>${esc(s.requieren_seguimiento ?? 0)}</b><small>${dinero(s.monto_requiere_seguimiento)}</small></div>
     <div class="kpi${Number(s.promesas_vencidas) > 0 ? " kpi-alerta" : ""}"><small>Promesas vencidas</small><b>${esc(s.promesas_vencidas ?? 0)}</b><small>${esc(s.promesas_vigentes ?? 0)} vigente(s)</small></div>
@@ -234,12 +235,38 @@ async function vistaCobranza() {
     }).join("") + "</div>";
   }
   $("#contenido").innerHTML = html;
+  avisoSinCargo($("#sin-cargo")).catch(console.error);
   // El cargo se busca SIEMPRE por pago_id (no por cuarto+periodo: con relevo habría dos).
   const cargo = (id) => filas.find((x) => String(x.pago_id) === id);
   const cont = $("#contenido");
   cont.querySelectorAll("[data-pagar]").forEach((b) => b.addEventListener("click", () => modalPago(cargo(b.dataset.pagar))));
   cont.querySelectorAll("[data-wa]").forEach((b) => b.addEventListener("click", () => modalWhatsApp(cargo(b.dataset.wa))));
   cont.querySelectorAll("[data-seg]").forEach((b) => b.addEventListener("click", () => detalleCargo(cargo(b.dataset.seg))));
+}
+
+// Aviso "N cuarto(s) sin cargo este mes" (ambos roles). Fuente: v_revision, fila n = 4 (la cuenta la base).
+// Se lee aparte para no retrasar la lista: si la consulta falla, la fila no llega o el resultado es 0, no se
+// muestra nada. generar_cargos crea los cargos faltantes del mes en curso SIN duplicar los existentes.
+async function avisoSinCargo(caja) {
+  const { data, error } = await db.from("v_revision").select("*").eq("n", 4);
+  if (error) { console.error(error); return; }
+  const faltan = Number(data?.[0]?.resultado);
+  if (!(faltan > 0)) return;
+  caja.innerHTML = `<div class="tarjeta" style="border-color: var(--ambar); margin-bottom: 10px">
+    <span class="etq aviso">Aviso</span>
+    <p style="margin:6px 0 0"><b>${esc(faltan)} cuarto(s) sin cargo este mes</b></p>
+    <div class="acciones"><button class="btn primario" id="gen-cargos" type="button">Generar cargos</button></div></div>`;
+  const g = $("#gen-cargos", caja);
+  g.onclick = async () => {
+    const periodo = primerDiaMesISO();
+    if (!confirm(`¿Generar los cargos de ${mesCompleto(periodo)}?\n\nSe crean solo los que faltan; los que ya existen no se duplican.`)) return;
+    g.disabled = true; // evita doble clic
+    const { data: n, error: err } = await db.rpc("generar_cargos", { p_periodo: periodo });
+    g.disabled = false;
+    if (err) return falla(err);
+    aviso(`${n} cargo(s) generado(s)`);
+    if (estado.tab === "cobranza") irA("cobranza"); // vuelve a leer la lista y el aviso
+  };
 }
 
 // Renglón de seguimiento de un cargo: último contacto (medio y fecha), promesa y si ya venció.
@@ -569,41 +596,6 @@ async function detalleCuarto(c) {
   if (ocupado) $("#det-cambio").onclick = () => modalCambioCuarto(c, "cuartos");
 }
 
-// ---------- 6c. Revisión ----------
-// Fuente: v_revision (versión ligera, 10_revision_ligera.sql) → n, control, hoja, tipo, resultado, estado.
-// Hoy son 3 controles: 1 renta contra vigencia (mes en curso y 2 anteriores, Error), 2 cuartos activos sin cargo
-// el mes anterior (Error) y 4 cuartos activos sin cargo este mes (Aviso). La pantalla funciona con cualquier
-// número de filas y NO agrega controles propios ni consulta vistas pesadas (v_pagos completa, fn_pronto_pago):
-// lo que se quitó vive en su pantalla (Cierre de mes, Cobranza, Medidores, Pronto Pago, Depósitos, Cuartos).
-// Tipos: Error (algo está mal), Aviso (requiere atención), Info (solo informativo; no cuenta como pendiente).
-// Un resultado de 0 significa ✅.
-// Botón "Generar cargos": solo aparece si la fila n = 4 tiene resultado > 0 (si la fila no llega, no se muestra);
-// llama a generar_cargos, que crea los cargos faltantes SIN duplicar los existentes.
-async function vistaRevision() {
-  const { data, error } = await db.from("v_revision").select("*").order("n");
-  if (error) throw error;
-  const filas = data || [];
-  const sinCargoMes = filas.find((r) => Number(r.n) === 4);
-  const pendientes = filas.filter((r) => Number(r.resultado) > 0 && r.tipo !== "Info").length;
-  $("#contenido").innerHTML = `
-    <div class="kpi"><small>Controles automáticos</small><b>${pendientes === 0 ? "✅ Todo en orden" : "⚠ " + pendientes + " por atender"}</b></div>
-    <div class="lista">${filas.map((r) => {
-      const ok = Number(r.resultado) === 0;
-      const cls = ok ? "ok" : r.tipo === "Error" ? "mal" : r.tipo === "Aviso" ? "aviso" : "info";
-      return `<article class="tarjeta"><div class="fila"><div>${esc(r.control)}<br><span class="suave">${esc(r.hoja)} · ${esc(r.tipo)}</span></div>
-        <div style="text-align:right"><b>${esc(r.resultado)}</b><br><span class="etq ${cls}">${esc(r.estado)}</span></div></div></article>`;
-    }).join("") || '<p class="vacio">No hay controles que mostrar.</p>'}</div>
-    ${sinCargoMes && Number(sinCargoMes.resultado) > 0 ? `<div class="acciones"><button class="btn primario" id="gen-cargos">Generar cargos de ${mesAnio(primerDiaMesISO())}</button></div>` : ""}`;
-  const g = $("#gen-cargos");
-  if (g) g.onclick = async () => {
-    g.disabled = true;
-    const { data: n, error: err } = await db.rpc("generar_cargos", { p_periodo: primerDiaMesISO() });
-    g.disabled = false;
-    if (err) return falla(err);
-    aviso(`${n} cargo(s) generado(s)`);
-    irA("revision");
-  };
-}
 
 // ---------- 7a. Menú "Más" ----------
 // Módulos de la Fase 2. Cada uno indica si es solo del propietario: al administrador no se le muestra
@@ -965,15 +957,32 @@ const CONCEPTOS_FOTO = [
 // (cierres hechos antes de que existiera la foto financiera).
 const conFoto = (f) => !!f && f.renta_facturada != null;
 
+// Bloque "Controles automáticos" de Cierre de mes. Filas n = 1 (renta contra vigencia) y n = 2 (cuartos sin
+// cargo el mes anterior) de v_revision. Son SOLO advertencias: no bloquean el cierre (la base valida lo que debe
+// impedir). Si la consulta falla se avisa en el bloque y el resto de la pantalla sigue funcionando.
+function bloqueControles({ data, error }) {
+  if (error) console.error(error);
+  const filas = data || [];
+  if (!error && !filas.length) return "";
+  return `<section class="tarjeta" id="controles" style="margin-bottom:10px"><b>Controles automáticos</b>
+    ${error ? '<p class="suave" style="margin:6px 0 0">No se pudieron consultar los controles.</p>' : filas.map((r) => {
+      const ok = Number(r.resultado) === 0;
+      return `<div class="fila" style="margin-top:8px"><span>${esc(r.control)}</span>
+        ${ok ? '<span style="white-space:nowrap">✅ 0</span>' : `<span class="etq ${r.tipo === "Error" ? "mal" : "aviso"}" style="white-space:nowrap">⚠ ${esc(r.resultado)}</span>`}</div>`;
+    }).join("")}
+    ${filas.some((r) => Number(r.resultado) > 0) ? '<p class="suave" style="margin:8px 0 0">Conviene corregirlo antes de cerrar. No impide el cierre.</p>' : ""}</section>`;
+}
+
 async function vistaCierres() {
   if (estado.rol !== "propietario") {
     $("#contenido").innerHTML = '<p class="vacio">El cierre de mes solo lo hace el propietario.</p>';
     return;
   }
-  const [em, ci, mt] = await Promise.all([
+  const [em, ci, mt, ctrl] = await Promise.all([
     db.from("v_estado_meses").select("*").order("periodo", { ascending: false }),
     db.from("v_cierres").select("*"),
     db.from("v_metricas_mensuales").select("*"),
+    db.from("v_revision").select("*").in("n", [1, 2]).order("n"), // controles automáticos (solo advertencias)
   ]);
   if (em.error) throw em.error;
   if (ci.error) throw ci.error;
@@ -985,6 +994,7 @@ async function vistaCierres() {
   const recomendados = meses.filter((x) => x.recomendado_cerrar);
 
   $("#contenido").innerHTML = `
+    ${bloqueControles(ctrl)}
     ${recomendados.length ? `<div class="tarjeta" style="border-color: var(--ambar)">
       <span class="etq aviso">Recordatorio</span>
       <p style="margin:6px 0 0">${recomendados.length === 1 ? "Este mes ya terminó y tiene" : "Estos meses ya terminaron y tienen"} pagos cobrados sin congelar:

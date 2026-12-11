@@ -282,8 +282,8 @@ Registro automático de quién cambió qué y cuándo (altas, cambios y borrados
 | `v_gastos_alertas` | Vista | Variación de cada recibo contra el promedio de los anteriores de su categoría y medidor. | Gastos → Var. vs Prom. Previo (T) |
 | `v_resumen_cobranza` | Vista | Resumen por mes: facturado, cobrado, recargos, por vencer, vencido, % cobranza y puntualidad. | Graficas → Cobranza mensual |
 | `v_resumen_gastos` | Vista | Gastos por mes: operativos, inversiones, luz, agua e internet. | Graficas → Gastos y utilidad |
-| `v_revision` | Vista | Controles automáticos con resultado y estado. | Hoja Revisión |
-| `fn_cuartos_sin_cargo(mes)` | Función | Cuartos con vigencia en un mes que aún no tienen su cargo en pagos. | Revisión / Cobranza → cuartos sin cargo |
+| `v_revision` | Vista | Controles automáticos con resultado y estado. Desde `10_revision_ligera.sql` solo 3: renta contra vigencia (últimos 3 meses), cuartos sin cargo el mes anterior y este mes. | Hoja Revisión (Excel); en la app: Cobranza y Cierre de mes |
+| `fn_cuartos_sin_cargo(mes)` | Función | Cuartos con vigencia en un mes que aún no tienen su cargo en pagos. | Cobranza → aviso de cuartos sin cargo / Cierre de mes |
 
 ## Tipos de dato usados
 
@@ -428,4 +428,58 @@ Reglas de la tabla: `devuelto + retenido = monto_recibido` al liquidar; `Aplicad
 | `v_cierres` / `cierres_mes_fin` | Nueva columna `retenciones_deposito`. |
 | `exportar_respaldo()` | Incluye la tabla `depositos`. |
 
-Orden de ejecución: `01`, `02`, `03`, (`04`), `06`, `07`. Si vuelves a ejecutar `06`, ejecuta `07` otra vez después.
+Orden de ejecución: `01`, `02`, `03`, (`04`), `06`, `07`, `08`, `09`. Si vuelves a ejecutar uno de `06` a `08`, ejecuta `09` otra vez después.
+
+# Fase 3 · Seguimiento de cobranza (`08_cobranza_seguimiento.sql`)
+
+## Tabla `cobranza_seguimiento`
+Contactos de cobranza por cargo. Solo se escribe con `registrar_contacto()` y `borrar_contacto()`; la leen propietario y administrador.
+| Columna | Tipo | Obligatorio | Descripción |
+|---|---|---|---|
+| `id` | bigint | Sí | Identificador del contacto. |
+| `pago_id` | bigint | Sí | Cargo (`pagos.id`). Si el cargo se borra, se borran sus contactos. |
+| `fecha_contacto` | date | Sí | Día del contacto. |
+| `medio` | text | Sí | `WhatsApp`, `Llamada` o `Presencial`. |
+| `nota` | text | Condicional | Qué se habló. Obligatoria si no hay promesa. |
+| `promesa_fecha` | date | No | Fecha en que el inquilino prometió pagar. |
+| `creado_por` / `creado_por_nombre` | uuid / text | Auto | Quién lo anotó. |
+| `creado_en` | timestamptz | Auto | Fecha y hora del registro. |
+
+## Funciones, vistas y parámetros
+| Objeto | Quién | Qué hace |
+|---|---|---|
+| `registrar_contacto(pago_id, medio, nota, promesa, fecha)` | Propietario, administrador | Anota un contacto sobre un cargo pendiente. Valida medio, fechas y que haya nota o promesa. |
+| `borrar_contacto(id)` | Propietario (cualquiera); administrador (suyo, últimas 24 h) | Borra un contacto anotado por error. |
+| `fn_mensaje_cobranza(pago_id, tipo)` | Propietario, administrador | Texto de WhatsApp (`recordatorio`, `vencido`, `promesa`) y teléfono con código de país. |
+| `v_seguimiento_cobranza` | Propietario, administrador | `v_cobranza` + último contacto, promesa, `promesa_vencida`, `requiere_seguimiento`. |
+| `v_contactos_cobranza` | Propietario, administrador | Historial de contactos por cargo. |
+| `v_seguimiento_resumen` | Propietario, administrador | Una fila: vencidos, requieren seguimiento, promesas vencidas y vigentes, montos. |
+| `v_consumo_medidor` | Propietario | Nuevas columnas `alerta` y `umbral_alerta` (parámetro `alerta_consumo_pct`). |
+| `exportar_respaldo()` | Propietario | Incluye `cobranza_seguimiento`. |
+Parámetros nuevos: `dias_entre_contactos` (7), `dias_max_promesa` (30), `codigo_pais_whatsapp` (52).
+
+# Fase 3 · Cierre de año (`09_cierre_anio.sql`)
+
+## Tabla `cierres_anio` (solo propietario)
+| Columna | Tipo | Obligatorio | Descripción |
+|---|---|---|---|
+| `id` | bigint | Sí | Identificador interno. |
+| `anio` | integer | Sí | Año cerrado (único). |
+| `cerrado_en` | timestamptz | Auto | Fecha y hora del cierre. |
+| `cerrado_por` | uuid | Auto | Quién cerró el año. |
+| `resumen` | jsonb | Sí | Foto del año al cerrar (misma estructura que `fn_resumen_anio`). |
+
+## Funciones y vistas
+| Objeto | Quién | Qué hace |
+|---|---|---|
+| `fn_resumen_anio(anio)` | Propietario | Resumen del año: meses, totales, gasto por categoría, cargos pendientes, verificación para cerrar y Pronto Pago del año siguiente. Si el año está cerrado devuelve su foto y avisa si se cobró algo después. |
+| `cerrar_anio(anio)` | Propietario | Cierra el año si ya terminó, todos sus meses están cerrados y el año anterior ya está cerrado. |
+| `reabrir_anio(anio)` | Propietario | Reabre el año cerrado más reciente. |
+| `v_estado_anios` | Propietario | Años del sistema: cerrado o no, meses cerrados y totales de la foto. |
+| `exportar_respaldo()` | Propietario | Incluye `cierres_anio`. |
+Regla: en un año cerrado no se modifican cargos ni cobros ya registrados; sí se puede cobrar un cargo que seguía pendiente y volver a cerrar el mes.
+
+# Fase 3 · Revisión ligera (`10_revision_ligera.sql`)
+> Actualización (diciembre 2026): la pantalla Revisión de la app se eliminó. `v_revision` no cambió; ahora la fila 4 alimenta el aviso y el botón Generar cargos en Cobranza, y las filas 1 y 2 se muestran como advertencias en Cierre de mes (solo propietario).
+`v_revision` pasó de 9 a 3 controles, con los mismos números para que la pantalla no cambie: **1** renta contra vigencia (solo el mes en curso y los 2 anteriores), **2** cuartos sin cargo el mes anterior y **4** cuartos sin cargo este mes (de él sale el botón Generar cargos). Se quitaron 3, 5, 6, 7, 8 y 9 porque otras pantallas ya los cubren. Si se vuelve a ejecutar `02_funciones_y_vistas.sql`, ejecutar `10` otra vez después.
+

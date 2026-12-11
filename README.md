@@ -7,7 +7,7 @@ HTML + CSS + JavaScript sin framework. Se conecta a tu base de datos en Supabase
 - **Cobranza**: lo vencido y lo que está en gracia, % de cobranza del mes, botón de WhatsApp y registrar pago.
 - **Pagos**: consulta por mes, con búsqueda por cuarto o nombre.
 - **Cuartos**: ocupación, renta mensual, detalle del inquilino e historial de pagos.
-- **Revisión**: los controles automáticos y el botón "Generar cargos del mes".
+- **Generar cargos del mes**: aviso y botón dentro de Cobranza. Los controles de renta contra vigencia y cargos faltantes del mes anterior se ven en Cierre de mes (propietario).
 
 ## Antes de publicar
 1. Authentication → Users: crea el usuario del administrador (invitación) y, con el propietario, inserta su fila en `perfiles` con rol `administrador`.

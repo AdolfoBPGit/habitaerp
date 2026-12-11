@@ -181,7 +181,7 @@ window.AYUDA = {
     },
     {
      "tipo": "li",
-     "texto": "Los meses siguientes se crean con Generar cargos (ver Revisión)."
+     "texto": "Los meses siguientes se crean con Generar cargos (ver Generar cargos del mes)."
     },
     {
      "tipo": "aviso",
@@ -279,8 +279,8 @@ window.AYUDA = {
    ]
   },
   {
-   "id": "revision",
-   "titulo": "Revisión y Generar cargos",
+   "id": "cargos",
+   "titulo": "Generar cargos del mes",
    "icono": "✅",
    "roles": [
     "administrador",
@@ -289,11 +289,19 @@ window.AYUDA = {
    "bloques": [
     {
      "tipo": "li",
-     "texto": "Al empezar cada mes, abre Revisión y toca Generar cargos. Crea los cargos que faltan y no duplica los que ya existen."
+     "texto": "Al empezar cada mes, abre Cobranza. Si faltan cargos, arriba aparece un aviso con el número de cuartos sin cargo este mes y el botón Generar cargos."
     },
     {
      "tipo": "li",
-     "texto": "Revisión muestra tres controles: pagos cuya renta no coincide con su vigencia (últimos 3 meses), cuartos sin cargo el mes anterior y cuartos sin cargo este mes. Si alguno marca algo, corrígelo con Generar cargos o avisa al propietario."
+     "texto": "Toca Generar cargos: crea los cargos que faltan y no duplica los que ya existen. Cuando ya no falta ninguno, el aviso desaparece."
+    },
+    {
+     "tipo": "li",
+     "texto": "Si un cuarto sigue sin cargo después de generar, avisa al propietario: puede ser un cuarto sin inquilino vigente o una vigencia mal capturada."
+    },
+    {
+     "tipo": "li",
+     "texto": "El propietario revisa dos controles más al cerrar el mes (pantalla Cierre de mes): pagos cuya renta no coincide con su vigencia y cuartos sin cargo el mes anterior. Si notas un cobro con un importe raro, avísale."
     },
     {
      "tipo": "aviso",
@@ -350,6 +358,10 @@ window.AYUDA = {
     {
      "tipo": "li",
      "texto": "Cada mes: revisar la cobranza y los contactos pendientes, capturar los gastos del mes (luz, agua, internet y demás) y, cuando termine el mes, cerrarlo."
+    },
+    {
+     "tipo": "li",
+     "texto": "Al cerrar un mes, mira primero los controles automáticos que aparecen arriba en Cierre de mes: renta distinta de su vigencia y cuartos sin cargo el mes anterior. Si marcan algo, corrígelo antes de cerrar."
     },
     {
      "tipo": "li",
