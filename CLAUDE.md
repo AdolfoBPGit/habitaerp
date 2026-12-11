@@ -16,6 +16,8 @@ PWA de control de rentas de 20 cuartos para estudiantes (edificios A y B). La us
 6. Si cambias `app.js`, `styles.css` o `index.html`, **sube `VERSION` en `sw.js`** para que los celulares tomen la versión nueva.
 7. Mobile-first (se usa en Android y laptop), con tema claro/oscuro. Botones de al menos 44 px de alto.
 8. Si falta una vista, función o permiso en la base, **no lo simules en la app**: dilo y pide al propietario el script SQL (se diseña en el chat de Claude).
+9. Los periodos se muestran con mes completo en Cobranza, Registrar pago, Pagos y Cierre de mes; las gráficas conservan mes abreviado.
+10. Registrar pago abre con método Transferencia por defecto.
 
 ## Archivos
 `index.html` (estructura) · `app.js` (login, consultas, captura) · `ayuda.js` (textos de la pantalla Ayuda) · `styles.css` · `config.js` · `sw.js` y `manifest.webmanifest` (instalación y arranque) · `icons/` · `docs/` (reglas de negocio .docx).

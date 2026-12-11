@@ -28,6 +28,7 @@ const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
 
 const $ = (s, el = document) => el.querySelector(s);
 const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+const MESES_LARGOS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 const MXN = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN", maximumFractionDigits: 0 });
 
 // Estado en memoria de la pantalla: rol del usuario, pestaña activa, catálogo de métodos de pago y filtros.
@@ -64,6 +65,9 @@ const dinero = (n) => MXN.format(Number(n || 0));
 // un día por la zona horaria (p. ej. 1 de dic se vería como 30 de nov).
 // 'YYYY-MM-DD' → 'jul 2026'
 function mesAnio(f) { const [y, m] = String(f).split("-"); return `${MESES[+m - 1]} ${y}`; }
+// 'YYYY-MM-DD' → 'julio 2026'. Mes completo: Cobranza, Registrar pago, Pagos y Cierre de mes.
+// Las gráficas, el Excel y las demás pantallas siguen con mesAnio (abreviado).
+function mesCompleto(f) { const [y, m] = String(f).split("-"); return `${MESES_LARGOS[+m - 1]} ${y}`; }
 function fechaCorta(f) { if (!f) return "—"; const [y, m, d] = String(f).split("-"); return `${+d} ${MESES[+m - 1]} ${y}`; }
 function hoyISO() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 // El "periodo" de un cargo siempre es el día 1 del mes (así lo exige la base).
@@ -185,6 +189,8 @@ async function vistaCobranza() {
   const filas = (cob.data || []).slice().sort((a, b) => (b.requiere_seguimiento ? 1 : 0) - (a.requiere_seguimiento ? 1 : 0));
   const r = res.data;
   const s = sres.data || {};
+  // Suma del mismo importe que muestra cada tarjeta (total a hoy con recargo, ya calculado por la base).
+  const totalPendiente = filas.reduce((a, f) => a + Number(f.total_a_cobrar || 0), 0);
   const pct = r?.pct_cobranza != null ? Math.round(r.pct_cobranza * 100) : null;
   // Relevo en el mismo mes: un cuarto puede traer dos cargos del mismo periodo (uno por inquilino).
   // Se cuentan las filas por cuarto+periodo solo para mostrar el teléfono y distinguirlas; el cargo
@@ -196,8 +202,8 @@ async function vistaCobranza() {
     <div class="kpi"><small>Vencidos</small><b>${esc(s.vencidos ?? 0)}</b><small>${dinero(s.monto_vencido)}</small></div>
     <div class="kpi${Number(s.requieren_seguimiento) > 0 ? " kpi-alerta" : ""}"><small>Requieren seguimiento</small><b>${esc(s.requieren_seguimiento ?? 0)}</b><small>${dinero(s.monto_requiere_seguimiento)}</small></div>
     <div class="kpi${Number(s.promesas_vencidas) > 0 ? " kpi-alerta" : ""}"><small>Promesas vencidas</small><b>${esc(s.promesas_vencidas ?? 0)}</b><small>${esc(s.promesas_vigentes ?? 0)} vigente(s)</small></div>
-    <div class="kpi"><small>Pendientes</small><b>${filas.length}</b><small>cargo(s) sin pago</small></div>
-    <div class="kpi" style="grid-column: span 2"><small>Cobranza de ${mesAnio(primerDiaMesISO())}</small>
+    <div class="kpi"><small>Pendientes</small><b>${filas.length}</b><small>${dinero(totalPendiente)} · cargo(s) sin pago</small></div>
+    <div class="kpi" style="grid-column: span 2"><small>Cobranza de ${mesCompleto(primerDiaMesISO())}</small>
       <b>${pct == null ? "—" : pct + "%"}</b>
       ${r ? `<small>${r.cuartos_cobrados} de ${r.cuartos_facturados} cuartos · ${dinero(r.renta_cobrada)} de ${dinero(r.renta_facturada)}</small>` : '<small>Sin cargos este mes todavía</small>'}
       <div class="barra-prog"><i style="width:${pct || 0}%"></i></div></div>
@@ -215,7 +221,7 @@ async function vistaCobranza() {
         ${f.requiere_seguimiento ? '<span class="etq mal" style="margin-bottom:6px">⚠ Requiere seguimiento</span>' : ""}
         <div class="fila"><div><strong>${esc(f.cuarto)}</strong> · ${esc(f.inquilino)}<br>
           ${relevo ? `<span class="suave">Tel. ${esc(f.telefono || "—")} · Relevo: otro cargo del mismo mes</span><br>` : ""}
-          <span class="suave">${mesAnio(f.periodo)} · ${f.dias} días</span></div>
+          <span class="suave">${mesCompleto(f.periodo)} · ${f.dias} días</span></div>
           <div class="monto">${dinero(f.total_a_cobrar)}</div></div>
         <div class="fila"><span class="etq ${f.estado === "Vencido" ? "mal" : "aviso"}">${esc(f.estado)}</span>
           <span class="suave">${Number(f.recargo) > 0 ? "Recargo " + dinero(f.recargo) + " · " : ""}${vence}</span></div>
@@ -263,7 +269,7 @@ async function detalleCargo(f) {
   const puedeBorrar = (c) => esProp || (estado.uid && c.creado_por === estado.uid && Date.now() - new Date(c.creado_en).getTime() < 24 * 3600 * 1000);
   const m = $("#modal");
   m.innerHTML = `<h2>${esc(f.cuarto)} · ${esc(f.inquilino)}</h2>
-    <p class="suave">${mesAnio(f.periodo)} · ${esc(f.estado)} · ${dinero(f.total_a_cobrar)}</p>
+    <p class="suave">${mesCompleto(f.periodo)} · ${esc(f.estado)} · ${dinero(f.total_a_cobrar)}</p>
     ${lineaSeguimiento(f)}
     <div class="acciones">
       <button class="btn primario" id="dc-anotar" type="button">＋ Anotar contacto</button>
@@ -310,7 +316,7 @@ function modalContacto(f, medio = "") {
   const MEDIOS = ["WhatsApp", "Llamada", "Presencial"];
   m.innerHTML = `<form method="dialog" id="form-ct">
     <h2>Anotar contacto</h2>
-    <p class="suave">${esc(f.cuarto)} · ${esc(f.inquilino)} · ${mesAnio(f.periodo)}</p>
+    <p class="suave">${esc(f.cuarto)} · ${esc(f.inquilino)} · ${mesCompleto(f.periodo)}</p>
     <div class="dos-col">
       <label>Medio <select id="ct-medio" required>
         ${medio ? "" : '<option value="">Elige…</option>'}
@@ -359,7 +365,7 @@ async function modalWhatsApp(f) {
   if (!r) return;
   const TIPOS = [["recordatorio", "Recordatorio"], ["vencido", "Vencido"], ["promesa", "Promesa vencida"]];
   m.innerHTML = `<h2>WhatsApp</h2>
-    <p class="suave">${esc(f.cuarto)} · ${esc(f.inquilino)} · ${mesAnio(f.periodo)}${r.telefono ? " · Tel. " + esc(r.telefono) : ""}</p>
+    <p class="suave">${esc(f.cuarto)} · ${esc(f.inquilino)} · ${mesCompleto(f.periodo)}${r.telefono ? " · Tel. " + esc(r.telefono) : ""}</p>
     <label>Tipo de mensaje <select id="wa-tipo">${TIPOS.map(([v, t]) => `<option value="${v}" ${v === r.tipo ? "selected" : ""}>${t}</option>`).join("")}</select></label>
     <label>Mensaje (puedes editarlo) <textarea id="wa-msg" rows="7"></textarea></label>
     ${r.telefono_wa ? "" : `<p style="margin-top:8px"><span class="etq mal">Sin teléfono válido</span> Este inquilino no tiene un teléfono de 10 dígitos. Copia el mensaje y envíalo por otro medio, o corrige el teléfono en Más › Inquilinos.</p>`}
@@ -401,10 +407,12 @@ async function modalWhatsApp(f) {
 // f.pago_id identifica el cargo exacto: se envía siempre como p_pago_id (relevo en el mismo mes).
 function modalPago(f) {
   const m = $("#modal");
-  const opciones = estado.metodos.map((n) => `<option>${esc(n)}</option>`).join("");
+  // Abre con Transferencia (se busca por nombre, sin importar mayúsculas ni acentos; si no existe, la primera).
+  const porDefecto = estado.metodos.find((n) => sinAcentos(n).trim() === "transferencia") ?? estado.metodos[0];
+  const opciones = estado.metodos.map((n) => `<option ${n === porDefecto ? "selected" : ""}>${esc(n)}</option>`).join("");
   m.innerHTML = `<form method="dialog" id="form-pago">
     <h2>Registrar pago</h2>
-    <p class="suave">${esc(f.cuarto)} · ${esc(f.inquilino)} · ${mesAnio(f.periodo)}</p>
+    <p class="suave">${esc(f.cuarto)} · ${esc(f.inquilino)} · ${mesCompleto(f.periodo)}</p>
     <div class="tarjeta" style="margin-top:10px">
       <div class="fila"><span>Total a la fecha de hoy</span><b>${dinero(f.total_a_cobrar)}</b></div>
       <p class="suave" style="margin-top:6px">El recargo y el descuento se calculan con la fecha de pago que captures.</p></div>
@@ -462,6 +470,7 @@ async function vistaPagos() {
     (est || []).forEach((x) => { telPorEstancia[x.estancia_id] = x.telefono; });
   }
 
+  // El selector Mes va abreviado: con el nombre completo ("septiembre 2026") se corta en celular.
   $("#contenido").innerHTML = `
     <div class="filtros">
       <label>Mes <select id="f-periodo">${lista.map((p) => `<option value="${p}" ${p === per ? "selected" : ""}>${mesAnio(p)}</option>`).join("")}</select></label>
@@ -980,7 +989,7 @@ async function vistaCierres() {
     ${recomendados.length ? `<div class="tarjeta" style="border-color: var(--ambar)">
       <span class="etq aviso">Recordatorio</span>
       <p style="margin:6px 0 0">${recomendados.length === 1 ? "Este mes ya terminó y tiene" : "Estos meses ya terminaron y tienen"} pagos cobrados sin congelar:
-        <b>${recomendados.map((x) => mesAnio(x.periodo)).join(", ")}</b>. Ciérralos cuando ya se haya cobrado lo esperado.</p></div>`
+        <b>${recomendados.map((x) => mesCompleto(x.periodo)).join(", ")}</b>. Ciérralos cuando ya se haya cobrado lo esperado.</p></div>`
       : '<div class="kpi"><small>Cierres</small><b>✅ Sin meses pendientes de cerrar</b></div>'}
     <div class="lista">${meses.map((x) => {
       const enCurso = x.periodo >= actual; // texto 'YYYY-MM-DD' se compara bien
@@ -989,7 +998,7 @@ async function vistaCierres() {
         : enCurso ? '<span class="etq ok">Mes en curso</span>' : '<span class="etq aviso">Abierto</span>';
       const foto = x.cerrado ? fotoDe(x.periodo) : null;
       return `<article class="tarjeta">
-        <div class="fila"><div><strong>${mesAnio(x.periodo)}</strong><br>
+        <div class="fila"><div><strong>${mesCompleto(x.periodo)}</strong><br>
           <span class="suave">${x.cerrado ? "Cerrado el " + fechaHora(x.cerrado_en) : "Sin cerrar"}</span></div>
           <div style="text-align:right">${etq}${x.recomendado_cerrar ? '<br><span class="etq aviso" style="margin-top:4px">Recomendado cerrar</span>' : ""}</div></div>
         <p class="suave" style="margin:6px 0 0">${x.cargos} cargo(s) · ${x.pagados} pagado(s) · ${x.pendientes} pendiente(s)${Number(x.pagos_sin_cerrar) > 0 ? ` · <b>${x.pagos_sin_cerrar} pago(s) sin congelar</b>` : ""}</p>
@@ -1007,8 +1016,8 @@ async function vistaCierres() {
   $("#contenido").querySelectorAll("[data-cerrar]").forEach((b) => b.addEventListener("click", async () => {
     const x = porPeriodo(b.dataset.cerrar);
     const aviso1 = x.periodo >= actual
-      ? `⚠ ${mesAnio(x.periodo)} todavía no termina. Lo normal es cerrarlo cuando termine y ya se haya cobrado lo esperado.\n\n` : "";
-    const texto = `${aviso1}¿${x.cerrado ? "Volver a cerrar" : "Cerrar"} ${mesAnio(x.periodo)}?\n\n` +
+      ? `⚠ ${mesCompleto(x.periodo)} todavía no termina. Lo normal es cerrarlo cuando termine y ya se haya cobrado lo esperado.\n\n` : "";
+    const texto = `${aviso1}¿${x.cerrado ? "Volver a cerrar" : "Cerrar"} ${mesCompleto(x.periodo)}?\n\n` +
       `· ${x.pagos_sin_cerrar} pago(s) cobrado(s) quedarán congelados como historial fijo.\n` +
       `· ${x.pendientes} cargo(s) pendiente(s) se podrán seguir cobrando.\n` +
       `· Se guardará la foto financiera del mes.`;
@@ -1017,14 +1026,14 @@ async function vistaCierres() {
     const { error } = await db.rpc("cerrar_mes", { p_periodo: x.periodo });
     b.disabled = false;
     if (error) return falla(error);
-    aviso(`${mesAnio(x.periodo)} cerrado`);
+    aviso(`${mesCompleto(x.periodo)} cerrado`);
     irA("cierres");
   }));
 
   // Reabrir: solo para corregir; borra la foto y hay que volver a cerrar.
   $("#contenido").querySelectorAll("[data-reabrir]").forEach((b) => b.addEventListener("click", async () => {
     const x = porPeriodo(b.dataset.reabrir);
-    const texto = `¿Reabrir ${mesAnio(x.periodo)}?\n\n` +
+    const texto = `¿Reabrir ${mesCompleto(x.periodo)}?\n\n` +
       `Reabrir es SOLO para corregir un error:\n` +
       `· Los pagos del mes dejarán de estar congelados.\n` +
       `· Se borrará la foto financiera del cierre.\n` +
@@ -1034,7 +1043,7 @@ async function vistaCierres() {
     const { error } = await db.rpc("reabrir_mes", { p_periodo: x.periodo });
     b.disabled = false;
     if (error) return falla(error);
-    aviso(`${mesAnio(x.periodo)} reabierto: corrige y vuelve a cerrarlo`);
+    aviso(`${mesCompleto(x.periodo)} reabierto: corrige y vuelve a cerrarlo`);
     irA("cierres");
   }));
 
@@ -1060,7 +1069,7 @@ function modalFotoCierre(x, foto, hoy) {
   }).join("");
   const tieneFoto = conFoto(foto);
   const hayCambios = tieneFoto && CONCEPTOS_FOTO.some(([col]) => foto?.[col] != null && hoy?.[col] != null && Math.abs(Number(hoy[col]) - Number(foto[col])) >= 0.5);
-  m.innerHTML = `<h2>Foto de ${mesAnio(x.periodo)}</h2>
+  m.innerHTML = `<h2>Foto de ${mesCompleto(x.periodo)}</h2>
     <p class="suave">Cerrado el ${fechaHora(x.cerrado_en)}${foto ? ` · ${foto.pagos_cerrados} pago(s) congelado(s), ${foto.pagos_pendientes} pendiente(s) al cerrar` : ""}</p>
     ${tieneFoto ? `<div class="tabla-scroll"><table>
       <thead><tr><th>Concepto</th><th class="num">Al cerrar</th><th class="num">Hoy</th><th class="num">Dif.</th></tr></thead>
@@ -1694,7 +1703,6 @@ const COLORES_GRAFICAS = {
   medidores: ["var(--g-med1)", "var(--g-med2)", "var(--g-med3)", "var(--g-med4)"],
 };
 // Marcador de cada medidor (en la línea, en la leyenda y en el detalle): círculo, cuadro, rombo y triángulo.
-const MARCADORES = ["circulo", "cuadro", "rombo", "triangulo"];
 
 // Colores de los medidores de luz (solo las dos gráficas de Luz). Cada medidor conocido tiene su color fijo,
 // en tema claro y en tema oscuro (versión más clara). Un medidor nuevo toma el siguiente color libre de
@@ -2102,7 +2110,6 @@ async function vistaGraficas() {
     const seriesLuz = () => medidores.map((med, j) => ({
       key: med, nombre: `Medidor ${med}`, corto: String(med), tipo: "linea", par: pares[med],
       get color() { return temaOscuro() ? this.par.oscuro : this.par.claro; },
-      marcador: MARCADORES[j % MARCADORES.length],
     }));
     const sinLuz = medidores.length ? null : "Sin recibos de luz en estos meses.";
     gs.push({
