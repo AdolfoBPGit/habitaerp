@@ -69,6 +69,8 @@ input, select, textarea { width: 100%; margin-top: 4px; padding: 10px; font-size
   border: 1px solid var(--borde); background: var(--bg); color: var(--txt); min-height: 44px; }
 .filtros { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .filtros label { margin-top: 0; }
+/* Pagos: el selector Mes toma el ancho que necesita el mes completo ("septiembre 2026"); el buscador, el resto */
+.filtros-mes { grid-template-columns: minmax(170px, 1fr) minmax(0, 1fr); }
 /* Menú "Más": cada módulo es una tarjeta-botón a lo ancho */
 .menu-item { width: 100%; text-align: left; display: flex; justify-content: space-between; align-items: center; font: inherit; color: var(--txt); cursor: pointer; min-height: 56px; }
 /* Formulario de gasto: dos columnas en pantallas anchas, una en celular */

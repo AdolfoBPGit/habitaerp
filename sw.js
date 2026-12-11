@@ -1,6 +1,6 @@
 // Service worker: guarda la "carcasa" de la app para que abra rápido y sea instalable.
 // Los datos de Supabase NUNCA se guardan en caché (siempre van a la red).
-const VERSION = "habitaerp-v1.14.1";
+const VERSION = "habitaerp-v1.14.2";
 const SHELL = ["./", "./index.html", "./styles.css", "./app.js", "./config.js", "./ayuda.js",
                "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png"];
 

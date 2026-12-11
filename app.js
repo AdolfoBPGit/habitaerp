@@ -470,10 +470,9 @@ async function vistaPagos() {
     (est || []).forEach((x) => { telPorEstancia[x.estancia_id] = x.telefono; });
   }
 
-  // El selector Mes va abreviado: con el nombre completo ("septiembre 2026") se corta en celular.
   $("#contenido").innerHTML = `
-    <div class="filtros">
-      <label>Mes <select id="f-periodo">${lista.map((p) => `<option value="${p}" ${p === per ? "selected" : ""}>${mesAnio(p)}</option>`).join("")}</select></label>
+    <div class="filtros filtros-mes">
+      <label>Mes <select id="f-periodo">${lista.map((p) => `<option value="${p}" ${p === per ? "selected" : ""}>${mesCompleto(p)}</option>`).join("")}</select></label>
       <label>Buscar <input id="f-cuarto" placeholder="Cuarto o nombre" value="${esc(estado.filtroPagos.cuarto)}"></label>
     </div>
     <p class="suave" style="margin-top:10px">${filas.length} cuarto(s) · cobrado ${dinero(pagado)}</p>
