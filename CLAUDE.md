@@ -26,7 +26,7 @@ PWA de control de rentas de 20 cuartos para estudiantes (edificios A y B). La us
 `index.html` (estructura) · `app.js` (login, consultas, captura) · `ayuda.js` (textos de la pantalla Ayuda) · `styles.css` · `config.js` · `sw.js` y `manifest.webmanifest` (instalación y arranque) · `icons/` · `docs/` (reglas de negocio .docx).
 
 ## Roles
-- **propietario:** todo (gastos, cambio de renta, cierres, respaldo, parámetros, bitácora).
+- **propietario:** todo (gastos, cambio de renta, cierres, respaldo, parámetros, bitácora). Entra con verificación en dos pasos obligatoria (ver "Seguridad").
 - **administrador:** cobranza, pagos, alta de inquilinos y salidas. No ve gastos ni utilidad.
 La app obtiene el rol con `rpc("rol_actual")` y debe ocultar lo que el rol no puede usar (la base lo impide de todos modos).
 
@@ -191,6 +191,17 @@ Gráficas con SVG/canvas propios o una librería desde CDN con versión fija (cd
 1. Gastos · 2. Medidores · 3. Cierre y reapertura de mes · 4. Pronto Pago · 5. Alta y edición de inquilinos y estancias · 6. Gráficas y métricas · 7. Respaldo.
 Las reglas de cada módulo ya están decididas (ver arriba): no las reabras ni las cambies sin preguntar al propietario.
 Una pestaña o sección por módulo; mantener las pestañas Cobranza, Pagos y Cuartos (la de Revisión se eliminó) y un menú "Más" para lo nuevo. Probar cada módulo antes de seguir con el siguiente.
+
+## Seguridad · Verificación en dos pasos (solo propietario · diciembre 2026)
+Código TOTP de una app autenticadora con la API de Supabase Auth que ya trae supabase-js 2.45.4 (`db.auth.mfa`: `enroll`, `challenge`, `verify`, `listFactors`, `unenroll`, `getAuthenticatorAssuranceLevel`). Sin librerías nuevas ni cambios en la base. Código en `app.js`, sección 3b, y pantalla "Mi cuenta".
+- **Solo el propietario.** El administrador entra como siempre, sin pantallas nuevas.
+- **Obligatoria:** el propietario debe tenerla activada; si no tiene factor verificado, la primera vez se le obliga a activarla antes de ver datos.
+- **Puerta de entrada (solo en pantalla):** al iniciar sesión y al abrir la app con sesión guardada, si el rol es `propietario` y antes de cargar cualquier dato: sin factor verificado → pantalla "Activa la verificación en dos pasos"; con factor y sesión `aal2` → entra; con factor y sesión `aal1` → pantalla "Código de verificación". Mientras una de esas pantallas esté visible no se carga ningún dato ni se muestra el menú; solo hay "Cerrar sesión". La existencia del factor se confirma con `listFactors()` (dato del servidor) además de `getAuthenticatorAssuranceLevel()`, porque la sesión guardada puede seguir diciendo `aal2` después de borrar el factor.
+- **La base de datos NO revisa el nivel de sesión** (`aal1`/`aal2`): las políticas RLS no cambian. Es una protección de la app, no de la base.
+- Un solo factor TOTP (`friendlyName` `HabitaERP`). Antes de registrar uno nuevo se borran los factores sin verificar de intentos anteriores.
+- **Mi cuenta** (menú Más, solo propietario): estado de la verificación y "Cambiar de teléfono" (pide el código actual, advierte, borra el factor con `unenroll` y lleva a la activación del teléfono nuevo).
+- **Recuperación:** si el propietario pierde el teléfono, se borra el factor desde el panel de Supabase (Authentication › Users › el usuario › factores MFA); la próxima entrada pide activarla de nuevo. La app no tiene otra salida.
+- Nunca guardes el código ni la clave en `localStorage` ni los escribas en la consola.
 
 ## Cómo probar sin tocar datos reales
 Los datos reales están en Supabase. Para probar la interfaz sin conexión se puede sustituir `window.supabase` por un cliente simulado (ver el patrón de pruebas con Playwright: un `mock.js` con datos de ejemplo). No crees ni borres datos reales durante las pruebas.

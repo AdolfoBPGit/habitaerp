@@ -14,7 +14,8 @@
    SECCIONES DE ESTE ARCHIVO
      1. Conexión y estado      4. Cobranza del día
      2. Utilidades             5. Registrar pago
-     3. Sesión y navegación    6. Pagos · Cuartos · Revisión
+     3. Sesión y navegación    6. Pagos · Cuartos
+        (3b. Verificación en dos pasos del propietario)
                                7. Menú "Más" · Gastos · Consumo · Cierre de mes · Pronto Pago
                                   · Inquilinos y estancias · Gráficas · Respaldo (Fase 2)
    ===================================================================== */
@@ -115,11 +116,16 @@ async function iniciar() {
 }
 function mostrarLogin() {
   $("#vista-app").hidden = true;
+  $("#vista-2fa").hidden = true;
+  $("#caja-2fa").innerHTML = ""; // no deja en pantalla la clave ni el QR de la verificación
+  $("#contenido").innerHTML = "";
   $("#vista-login").hidden = false;
 }
 // Tras autenticarse se consulta el ROL en la tabla perfiles (función rol_actual).
 // Un usuario que existe en Authentication pero NO tiene perfil activo no puede usar la app:
 // se cierra su sesión. Así, el propietario controla quién entra.
+// El PROPIETARIO pasa además por la puerta de verificación en dos pasos (sección 3b) ANTES de cargar
+// cualquier dato. El administrador entra directo, como siempre.
 async function entrarApp() {
   const { data, error } = await db.rpc("rol_actual");
   if (error) { await db.auth.signOut(); $("#login-error").textContent = error.message; mostrarLogin(); return; }
@@ -130,10 +136,18 @@ async function entrarApp() {
     return;
   }
   estado.rol = data;
+  $("#vista-login").hidden = true;
+  if (data === "propietario" && !(await puerta2FA())) return; // se queda en la pantalla de código o de activación
+  await abrirApp();
+}
+// Muestra la app y carga sus datos. Para el propietario solo se llega aquí con la verificación aprobada.
+async function abrirApp() {
+  $("#vista-2fa").hidden = true;
+  $("#caja-2fa").innerHTML = "";
   // Usuario actual: el administrador solo puede borrar contactos de cobranza que anotó él (para ocultar el botón).
   const { data: ses } = await db.auth.getSession();
   estado.uid = ses?.session?.user?.id || null;
-  $("#rol-etiqueta").textContent = data;
+  $("#rol-etiqueta").textContent = estado.rol;
   $("#vista-login").hidden = true;
   $("#vista-app").hidden = false;
   // Catálogo de métodos de pago (se usa en la ventana de registrar pago)
@@ -152,12 +166,209 @@ $("#form-login").addEventListener("submit", async (e) => {
 });
 $("#btn-salir").addEventListener("click", async () => { await db.auth.signOut(); });
 
+// ---------- 3b. Verificación en dos pasos (solo propietario) ----------
+// Código TOTP de una app autenticadora, con la API de Supabase Auth (db.auth.mfa) de supabase-js 2.45.4.
+// Reglas acordadas:
+//  · Solo el PROPIETARIO la usa y es OBLIGATORIA: si no la tiene activada, la activa antes de ver datos.
+//    El administrador entra como siempre.
+//  · Es una puerta "solo en pantalla": la base (RLS) no revisa el nivel de la sesión (aal1/aal2).
+//  · Un solo factor TOTP. Si el propietario pierde el teléfono, la recuperación se hace en el panel de
+//    Supabase (Authentication › Users › borrar el factor); la app no tiene otra salida.
+//  · El código y la clave nunca se guardan (ni en localStorage) ni se escriben en la consola.
+// Mientras la puerta está visible, la app (#vista-app) sigue oculta y no se consulta ningún dato.
+
+const MFA_MSG_CODIGO = "El código no es correcto. Revisa la hora de tu teléfono e inténtalo de nuevo.";
+// Traduce un error de Supabase Auth a un mensaje en español. esCodigo = el error salió de verify (el código).
+function mensajeMFA(error, esCodigo = false) {
+  const st = error?.status;
+  if (error?.name === "AuthRetryableFetchError" || st === 0 || navigator.onLine === false) {
+    return "No hay conexión con el servidor. Revisa tu internet e inténtalo de nuevo.";
+  }
+  if (st === 429) return "Demasiados intentos. Espera un minuto e inténtalo de nuevo.";
+  if (esCodigo && (st === 400 || st === 422 || error?.code === "mfa_verification_failed")) return MFA_MSG_CODIGO;
+  return "No se pudo completar la verificación. Inténtalo de nuevo; si sigue fallando, cierra sesión y vuelve a entrar.";
+}
+
+// Factores TOTP del usuario, leídos del servidor (listFactors consulta al usuario en Supabase, así que
+// refleja un factor recién borrado). verificados = los que ya sirven para entrar.
+async function factoresTOTP() {
+  const { data, error } = await db.auth.mfa.listFactors();
+  if (error) throw error;
+  const todos = (data?.all || []).filter((f) => f.factor_type === "totp");
+  return { verificados: todos.filter((f) => f.status === "verified"), pendientes: todos.filter((f) => f.status !== "verified") };
+}
+
+// Crea un desafío y lo confirma con el código. Devuelve null si salió bien o el mensaje de error.
+// Al confirmar, Supabase sube la sesión a nivel 2 (aal2) y la guarda: se conserva al recargar.
+async function confirmarCodigo(factorId, code) {
+  const ch = await db.auth.mfa.challenge({ factorId });
+  if (ch.error) return mensajeMFA(ch.error);
+  const v = await db.auth.mfa.verify({ factorId, challengeId: ch.data.id, code });
+  if (v.error) return mensajeMFA(v.error, true);
+  return null;
+}
+
+// Campo de 6 dígitos (teclado numérico y autocompletado del código en el celular).
+const campoCodigo = (id) => `<label>Código de 6 dígitos
+  <input id="${id}" class="codigo-2fa" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6"
+    pattern="[0-9]{6}" placeholder="000000" required></label>`;
+// Deja solo dígitos mientras se escribe o se pega; devuelve el código o null si no son 6 dígitos.
+function prepararCodigo(input) {
+  input.addEventListener("input", () => { input.value = input.value.replace(/\D/g, "").slice(0, 6); });
+  return () => (/^\d{6}$/.test(input.value) ? input.value : null);
+}
+
+// Pinta una pantalla de la puerta (oculta login y app) con el botón "Cerrar sesión" siempre al final.
+function mostrarPuerta(html) {
+  $("#vista-login").hidden = true;
+  $("#vista-app").hidden = true;
+  $("#contenido").innerHTML = ""; // por si venía de la app (cambio de teléfono)
+  const caja = $("#caja-2fa");
+  caja.innerHTML = `<h1>🏠 HabitaERP</h1>${html}
+    <button class="btn" id="mfa-salir" type="button">Cerrar sesión</button>`;
+  $("#vista-2fa").hidden = false;
+  $("#mfa-salir").onclick = async () => {
+    $("#mfa-salir").disabled = true;
+    await db.auth.signOut();
+    mostrarLogin(); // también si no hubo red: vuelve al inicio de sesión
+  };
+  return caja;
+}
+// Error al revisar la verificación: mensaje y "Reintentar" (nunca una pantalla en blanco).
+function pantallaErrorPuerta(msg) {
+  mostrarPuerta(`<h2 style="margin-top:12px">Verificación en dos pasos</h2>
+    <p class="error" role="alert">${esc(msg)}</p>
+    <button class="btn primario" id="mfa-reintentar" type="button">Reintentar</button>`);
+  $("#mfa-reintentar").onclick = () => entrarApp();
+}
+
+// Puerta de entrada del propietario. Devuelve true si puede entrar ya; si no, deja visible la pantalla
+// que corresponde y devuelve false.
+//  · Sin factor verificado (nextLevel = aal1)            → "Activa la verificación en dos pasos".
+//  · Con factor y sesión nivel 2 (currentLevel = aal2)   → entra.
+//  · Con factor y sesión nivel 1 (aal1 → aal2)           → "Código de verificación".
+// Si el factor se borró después de entrar (cambio de teléfono a medias), la sesión guardada aún dice aal2:
+// por eso la existencia del factor se confirma también con listFactors (dato del servidor) y, sin factor,
+// siempre se pide activarla.
+async function puerta2FA() {
+  try {
+    const { data: nivel, error } = await db.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (error) throw error;
+    const { verificados } = await factoresTOTP();
+    if (nivel.nextLevel !== "aal2" || !verificados.length) { pantallaActivar(); return false; }
+    if (nivel.currentLevel === "aal2") return true;
+    pantallaCodigo();
+    return false;
+  } catch (err) {
+    pantallaErrorPuerta(mensajeMFA(err));
+    return false;
+  }
+}
+
+// Pantalla "Código de verificación": el propietario ya tiene factor y su sesión es nivel 1.
+function pantallaCodigo() {
+  mostrarPuerta(`<form id="mfa-form" novalidate>
+      <h2 style="margin-top:12px">Código de verificación</h2>
+      <p class="suave">Abre tu app autenticadora y escribe el código de 6 dígitos de HabitaERP.</p>
+      ${campoCodigo("mfa-codigo")}
+      <button class="btn primario" id="mfa-ok" type="submit">Verificar</button>
+      <p class="error" id="mfa-error" role="alert"></p>
+    </form>`);
+  const input = $("#mfa-codigo"), leer = prepararCodigo(input), err = $("#mfa-error"), ok = $("#mfa-ok");
+  input.focus();
+  $("#mfa-form").onsubmit = async (e) => {
+    e.preventDefault(); // Enter también envía
+    err.textContent = "";
+    const code = leer();
+    if (!code) { err.textContent = "Escribe los 6 dígitos del código."; input.focus(); return; }
+    ok.disabled = true;
+    let msg;
+    try {
+      const { verificados } = await factoresTOTP();
+      // Si el factor se borró desde el panel de Supabase, hay que activarla de nuevo.
+      if (!verificados.length) { pantallaActivar(); return; }
+      msg = await confirmarCodigo(verificados[0].id, code);
+    } catch (ex) { msg = mensajeMFA(ex); }
+    ok.disabled = false;
+    if (msg) { err.textContent = msg; input.value = ""; input.focus(); return; }
+    await abrirApp(); // sesión nivel 2: entra como si acabara de iniciar sesión
+  };
+}
+
+// Pantalla "Activa la verificación en dos pasos" (obligatoria si no hay factor verificado).
+// 1) borra factores sin verificar de intentos anteriores (si no, Supabase rechaza el nuevo registro),
+// 2) registra el factor (enroll) y muestra el QR y la clave, 3) confirma con el primer código.
+// La clave solo vive en esta pantalla: se borra del DOM al salir de ella.
+async function pantallaActivar() {
+  mostrarPuerta(`<h2 style="margin-top:12px">Activa la verificación en dos pasos</h2>
+    <p class="suave">Además de tu contraseña, para entrar pediremos un código que cambia cada 30 segundos en una
+      app autenticadora (Google Authenticator, Microsoft Authenticator u otra). Así nadie entra solo con tu contraseña.</p>
+    <ol class="pasos-2fa">
+      <li>Abre la app autenticadora en tu teléfono.</li>
+      <li>Agrega una cuenta nueva.</li>
+      <li>Escanea el código QR o, si usas HabitaERP en el mismo teléfono, copia la clave.</li>
+      <li>Escribe el código de 6 dígitos que aparece para confirmar.</li>
+    </ol>
+    <div id="mfa-alta"><p class="suave">Preparando…</p></div>`);
+  const alta = $("#mfa-alta");
+  let en;
+  try {
+    const { pendientes } = await factoresTOTP();
+    for (const f of pendientes) {
+      const { error } = await db.auth.mfa.unenroll({ factorId: f.id });
+      if (error) throw error;
+    }
+    const r = await db.auth.mfa.enroll({ factorType: "totp", friendlyName: "HabitaERP" });
+    if (r.error) throw r.error;
+    en = r.data;
+  } catch (ex) {
+    alta.innerHTML = `<p class="error" role="alert">${esc(mensajeMFA(ex))}</p>
+      <button class="btn primario" id="mfa-reintentar" type="button">Reintentar</button>`;
+    $("#mfa-reintentar").onclick = () => pantallaActivar();
+    return;
+  }
+  const secreto = String(en.totp?.secret || "");
+  alta.innerHTML = `<div class="qr-2fa"><img id="mfa-qr" alt="Código QR para agregar HabitaERP a la app autenticadora" width="180" height="180"></div>
+    <p class="suave" style="margin:10px 0 0">Clave (si no puedes escanear):</p>
+    <p class="clave-2fa">${esc(secreto.match(/.{1,4}/g)?.join(" ") || "")}</p>
+    <button class="btn" id="mfa-copiar" type="button">Copiar clave</button>
+    <form id="mfa-form" novalidate>
+      ${campoCodigo("mfa-codigo")}
+      <button class="btn primario" id="mfa-ok" type="submit">Activar</button>
+      <p class="error" id="mfa-error" role="alert"></p>
+    </form>`;
+  $("#mfa-qr").src = en.totp?.qr_code || ""; // imagen SVG en data URL (se asigna como propiedad, no como HTML)
+  $("#mfa-copiar").onclick = async () => {
+    try { await navigator.clipboard.writeText(secreto); aviso("Clave copiada"); }
+    catch {
+      const sel = window.getSelection(), rango = document.createRange();
+      rango.selectNodeContents($(".clave-2fa")); sel.removeAllRanges(); sel.addRange(rango);
+      aviso("Mantén presionada la clave seleccionada para copiarla", true);
+    }
+  };
+  const input = $("#mfa-codigo"), leer = prepararCodigo(input), err = $("#mfa-error"), ok = $("#mfa-ok");
+  input.focus();
+  $("#mfa-form").onsubmit = async (e) => {
+    e.preventDefault();
+    err.textContent = "";
+    const code = leer();
+    if (!code) { err.textContent = "Escribe los 6 dígitos del código."; input.focus(); return; }
+    ok.disabled = true;
+    let msg;
+    try { msg = await confirmarCodigo(en.id, code); } catch (ex) { msg = mensajeMFA(ex); }
+    ok.disabled = false;
+    if (msg) { err.textContent = msg; input.value = ""; input.focus(); return; } // reintento sin recargar
+    aviso("Verificación en dos pasos activada");
+    await abrirApp();
+  };
+}
+
 // ---------- navegación ----------
 document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => irA(b.dataset.tab)));
 // Cambia de pestaña y carga su contenido. Cualquier error de consulta se muestra como aviso rojo.
 // Los módulos de la Fase 2 (Gastos, …) se abren desde "Más"; mientras están abiertos se resalta "Más".
 function irA(tab) {
-  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio, ayuda: vistaAyuda };
+  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio, ayuda: vistaAyuda, cuenta: vistaCuenta };
   if (!vistas[tab]) tab = "cobranza"; // ruta antigua o desconocida (p. ej. "revision")
   estado.tab = tab;
   const PRINCIPALES = ["cobranza", "pagos", "cuartos"];
@@ -617,6 +828,8 @@ const MODULOS = [
   { tab: "prontopago", ico: "🏅", titulo: "Pronto Pago", desc: "Descuento de enero: quién lo gana y confirmar la lista", soloPropietario: false },
   // Ayuda: todos los roles; cada uno ve solo las secciones de ayuda.js marcadas para su rol.
   { tab: "ayuda", ico: "❓", titulo: "Ayuda", desc: "Guía de uso: cómo cobrar, dar de alta, cambiar de cuarto y más", soloPropietario: false },
+  // Mi cuenta: verificación en dos pasos (solo propietario; el administrador no la usa).
+  { tab: "cuenta", ico: "🔑", titulo: "Mi cuenta", desc: "Verificación en dos pasos y cambio de teléfono", soloPropietario: true },
 ];
 async function vistaMas() {
   const visibles = MODULOS.filter((m) => !m.soloPropietario || estado.rol === "propietario");
@@ -631,6 +844,75 @@ async function vistaMas() {
           <span class="suave">${m.tab === "respaldo" && estado.recordarRespaldo ? '<span class="etq aviso">Pendiente</span> ' : ""}›</span></button>`).join("")}</div>`
     : '<p class="vacio">Por ahora no hay más módulos para tu rol.</p>');
   $("#contenido").querySelectorAll("[data-mod]").forEach((b) => b.addEventListener("click", () => irA(b.dataset.mod)));
+}
+
+// ---------- 7a-bis. Mi cuenta (solo propietario) ----------
+// Estado de la verificación en dos pasos (factor TOTP de listFactors) y "Cambiar de teléfono".
+// Las reglas y la puerta de entrada están en la sección 3b.
+async function vistaCuenta() {
+  if (estado.rol !== "propietario") {
+    $("#contenido").innerHTML = '<p class="vacio">Esta sección es solo del propietario.</p>';
+    return;
+  }
+  const { verificados } = await factoresTOTP();
+  const f = verificados[0];
+  $("#contenido").innerHTML = `<article class="tarjeta">
+    <h3>🔑 Verificación en dos pasos</h3>
+    <div class="fila" style="margin-top:8px"><span>Estado</span>
+      ${f ? '<span class="etq ok">Activa</span>' : '<span class="etq mal">No activa</span>'}</div>
+    ${f?.created_at ? `<p class="suave" style="margin:6px 0 0">Activada el ${fechaHora(f.created_at)}</p>` : ""}
+    <p class="suave" style="margin:8px 0 0">Si cambias de teléfono, registra el nuevo aquí antes de quedarte sin el anterior.
+      Si ya lo perdiste, la verificación se borra desde el panel de Supabase.</p>
+    ${f ? '<div class="acciones"><button class="btn" id="cta-cambiar" type="button">Cambiar de teléfono</button></div>' : ""}
+  </article>`;
+  if (f) $("#cta-cambiar").onclick = () => modalCambiarTelefono(f);
+}
+
+// Cambiar de teléfono: pide el código actual (prueba que aún tiene el teléfono y deja la sesión en nivel 2,
+// que Supabase exige para borrar el factor), advierte, borra el factor (unenroll) y lleva directo a la
+// pantalla de activación para registrar el teléfono nuevo.
+function modalCambiarTelefono(f) {
+  const m = $("#modal");
+  m.innerHTML = `<form method="dialog" id="form-tel" novalidate>
+    <h2>Cambiar de teléfono</h2>
+    <div class="tarjeta" style="border-color: var(--ambar); margin-top:10px"><span class="etq aviso">Importante</span>
+      <p style="margin:6px 0 0">Quedarás sin verificación hasta registrar el nuevo teléfono; hazlo ahora mismo.
+        Ten a la mano el teléfono nuevo con la app autenticadora instalada.</p></div>
+    <p class="suave" style="margin-top:10px">Para confirmar, escribe el código actual de tu app autenticadora.</p>
+    ${campoCodigo("tel-codigo")}
+    <p class="error" id="tel-error" role="alert"></p>
+    <div class="acciones">
+      <button class="btn peligro" id="tel-ok" type="submit">Borrar y registrar el nuevo</button>
+      <button class="btn" type="button" id="tel-cancel">Cancelar</button></div>
+  </form>`;
+  m.showModal();
+  const input = $("#tel-codigo"), leer = prepararCodigo(input), err = $("#tel-error"), ok = $("#tel-ok");
+  input.focus();
+  $("#tel-cancel").onclick = () => m.close();
+  $("#form-tel").onsubmit = async (e) => {
+    e.preventDefault();
+    err.textContent = "";
+    const code = leer();
+    if (!code) { err.textContent = "Escribe los 6 dígitos del código."; input.focus(); return; }
+    ok.disabled = true;
+    let msg = null, cancelado = false;
+    try {
+      // 1) código actual (deja la sesión en nivel 2), 2) advertencia, 3) borrar el factor.
+      msg = await confirmarCodigo(f.id, code);
+      if (!msg) {
+        cancelado = !confirm("Se borrará la verificación de tu teléfono actual.\n\nQuedarás sin verificación hasta registrar el nuevo teléfono; hazlo ahora mismo.\n\n¿Continuar?");
+        if (!cancelado) {
+          const { error } = await db.auth.mfa.unenroll({ factorId: f.id });
+          if (error) msg = mensajeMFA(error);
+        }
+      }
+    } catch (ex) { msg = mensajeMFA(ex); }
+    ok.disabled = false;
+    if (cancelado) { m.close(); return; } // no se borró nada
+    if (msg) { err.textContent = msg; input.value = ""; input.focus(); return; }
+    m.close();
+    pantallaActivar(); // registra el teléfono nuevo; al activarla vuelve a la app
+  };
 }
 
 // ---------- 7b. Gastos (solo propietario) ----------

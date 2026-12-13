@@ -380,6 +380,66 @@ window.AYUDA = {
      "texto": "Los respaldos tienen datos personales. Nunca los subas a GitHub."
     }
    ]
+  },
+  {
+   "id": "dos-pasos",
+   "titulo": "Entrar con verificación en dos pasos",
+   "icono": "🔑",
+   "roles": [
+    "propietario"
+   ],
+   "bloques": [
+    {
+     "tipo": "p",
+     "texto": "Además de tu contraseña, la app te pide un código de 6 dígitos de tu app autenticadora (Google Authenticator, Microsoft Authenticator u otra). El código cambia cada 30 segundos."
+    },
+    {
+     "tipo": "li",
+     "texto": "Escribe tu correo y contraseña. Después abre la app autenticadora y escribe el código de HabitaERP."
+    },
+    {
+     "tipo": "li",
+     "texto": "Si el código no es correcto, revisa que la hora de tu teléfono esté en automático y escribe el código nuevo."
+    },
+    {
+     "tipo": "li",
+     "texto": "La primera vez, la app te pide activarla: escanea el código QR con la app autenticadora (o copia la clave si usas HabitaERP en el mismo teléfono) y escribe el código para confirmar."
+    },
+    {
+     "tipo": "li",
+     "texto": "En el mismo dispositivo no se vuelve a pedir mientras no cierres sesión."
+    },
+    {
+     "tipo": "aviso",
+     "texto": "El administrador no usa la verificación en dos pasos: entra solo con su correo y contraseña."
+    }
+   ]
+  },
+  {
+   "id": "cambio-telefono",
+   "titulo": "Qué hacer si cambio de teléfono",
+   "icono": "📱",
+   "roles": [
+    "propietario"
+   ],
+   "bloques": [
+    {
+     "tipo": "li",
+     "texto": "Si todavía tienes el teléfono anterior: ve a Más › Mi cuenta y toca Cambiar de teléfono. Escribe el código actual y en seguida registra el teléfono nuevo con su QR o su clave."
+    },
+    {
+     "tipo": "li",
+     "texto": "Hazlo en una sola vez: entre borrar la verificación anterior y registrar la nueva quedas sin verificación."
+    },
+    {
+     "tipo": "li",
+     "texto": "Si perdiste el teléfono: entra al panel de Supabase, en Authentication › Users abre tu usuario y borra su factor de verificación. Al volver a entrar, la app te pedirá activarla con el teléfono nuevo."
+    },
+    {
+     "tipo": "aviso",
+     "texto": "Nunca compartas la clave ni el código QR: con ellos cualquiera podría generar tus códigos."
+    }
+   ]
   }
  ]
 };
