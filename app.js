@@ -318,7 +318,8 @@ async function pantallaActivar() {
       const { error } = await db.auth.mfa.unenroll({ factorId: f.id });
       if (error) throw error;
     }
-    const r = await db.auth.mfa.enroll({ factorType: "totp", friendlyName: "HabitaERP" });
+    // issuer: nombre que muestra la app autenticadora (sin él, Supabase pone el dominio). Lo acepta supabase-js 2.45.4.
+    const r = await db.auth.mfa.enroll({ factorType: "totp", friendlyName: "HabitaERP", issuer: "HabitaERP" });
     if (r.error) throw r.error;
     en = r.data;
   } catch (ex) {
