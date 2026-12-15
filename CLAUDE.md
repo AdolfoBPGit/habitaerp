@@ -144,7 +144,9 @@ Reglas (las aplica la base; muestra sus mensajes con `falla(error)`):
 ### Recibo de pago por WhatsApp (propietario y administrador · requiere `OP07_recibo_whatsapp.sql`)
 `rpc("fn_mensaje_recibo", {p_pago_id})` → `{mensaje, telefono, telefono_wa}`. Solo cargos **ya pagados** (si no, la base responde con un error en español: muéstralo con `falla(error)`).
 - **El texto lo arma la base:** la app no lo construye, no lo edita, no lo guarda en `localStorage` ni lo escribe en consola. Sin folio ni numeración propia.
-- Botón "Enviar recibo" (clase `btn wa`) en dos lugares: 1) la ventana "Pago registrado" que aparece al guardar en **Registrar pago** (usa el `pago_id` del cargo recién pagado; el aviso "Pago de … registrado" sigue igual) y 2) cada cargo **pagado** de la pantalla **Pagos** (en los pendientes no aparece).
+- **Panel "Pago registrado"** (`panelPagoRegistrado` en `app.js`): aparece al guardar con éxito en **Registrar pago**, venga de Cobranza o de Pagos (los dos usan `modalPago`; no hay otro lugar donde se registren pagos). Muestra cuarto, mes y **total pagado** (`total` de la fila que devuelve `registrar_pago`, con su `id`, `fecha_pago` y `metodo`), más los botones "Enviar recibo por WhatsApp" y "Cerrar". **No se cierra solo**: ni al refrescarse la lista por detrás ni con Esc; solo con "Cerrar". El aviso "Pago de … registrado" sigue igual.
+  - Al abrir el panel se llama `fn_mensaje_recibo` con el `id` del pago: si `telefono_wa` es `null`, el panel avisa "Este inquilino no tiene un teléfono válido registrado" y deja solo "Cerrar"; si la base da error, muestra su mensaje.
+- **Reenviar desde Pagos:** botón "Enviar recibo" (clase `btn wa`) solo en cargos **pagados de meses no cerrados** (`v_pagos.cerrado = false`). En pendientes y en meses cerrados no aparece.
 - Abre `wa.me` con el ayudante `abrirWhatsApp(telefono_wa, mensaje)` de `app.js` (el mismo de los mensajes de cobro). Si `telefono_wa` es `null`, no abre WhatsApp y avisa que falta un teléfono válido.
 
 ### Cierre de año (solo propietario · Fase 3 · requiere `09_cierre_anio.sql`)

@@ -131,11 +131,15 @@ window.AYUDA = {
     },
     {
      "tipo": "li",
-     "texto": "Después de registrar un pago puedes enviar el recibo por WhatsApp con el botón Enviar recibo; se abre WhatsApp con el mensaje escrito y solo tocas Enviar. Si tienes WhatsApp Business, el mensaje sale de la cuenta del dispositivo donde se abre."
+     "texto": "Al guardar un pago (desde Cobranza o desde Pagos) aparece el panel Pago registrado con el cuarto, el mes y el total pagado. Toca Enviar recibo por WhatsApp: se abre WhatsApp con el mensaje escrito y solo tocas Enviar. El panel se queda abierto hasta que tocas Cerrar. Si tienes WhatsApp Business, el mensaje sale de la cuenta del dispositivo donde se abre."
     },
     {
      "tipo": "li",
-     "texto": "También puedes mandarlo después: en Pagos, cada pago ya cobrado tiene su botón Enviar recibo. Si el inquilino no tiene un teléfono válido, la app avisa y no abre WhatsApp."
+     "texto": "Si el inquilino no tiene un teléfono válido, el panel lo avisa y solo queda el botón Cerrar. Agrega el teléfono en su ficha (Más › Inquilinos)."
+    },
+    {
+     "tipo": "li",
+     "texto": "Para reenviarlo después: en Pagos, cada pago cobrado de un mes que aún no está cerrado tiene su botón Enviar recibo. En los meses cerrados ya no aparece."
     },
     {
      "tipo": "aviso",

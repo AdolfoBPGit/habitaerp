@@ -700,24 +700,57 @@ function modalPago(f) {
     e.preventDefault();
     const ok = $("#pago-ok");
     ok.disabled = true; // evita doble clic = doble registro
-    const { error } = await db.rpc("registrar_pago", {
+    // registrar_pago devuelve la fila de pagos ya guardada: id, total (renta + recargo − descuento, fijado
+    // con la fecha de pago capturada), fecha_pago y metodo.
+    const { data: pago, error } = await db.rpc("registrar_pago", {
       p_cuarto: f.cuarto, p_periodo: f.periodo, p_fecha: $("#pago-fecha").value, p_metodo: $("#pago-metodo").value,
       p_pago_id: f.pago_id,
     });
     ok.disabled = false;
     if (error) return falla(error);
     aviso(`Pago de ${f.cuarto} registrado`);
-    irA(estado.tab); // la lista se refresca detrás de la ventana
-    // Aviso de éxito con la opción de mandar el recibo. f.pago_id es el cargo recién pagado.
-    m.innerHTML = `<h2>Pago registrado</h2>
-      <p class="suave">${esc(f.cuarto)} · ${esc(f.inquilino)} · ${mesCompleto(f.periodo)}</p>
-      <p>¿Quieres mandarle el recibo por WhatsApp?</p>
-      <div class="acciones">
-        <button class="btn wa" id="pago-recibo" type="button">Enviar recibo</button>
-        <button class="btn" id="pago-listo" type="button">Listo</button></div>`;
-    $("#pago-listo").onclick = () => m.close();
-    $("#pago-recibo").onclick = (ev) => enviarRecibo(f.pago_id, ev.currentTarget);
+    irA(estado.tab); // la lista (Cobranza o Pagos) se refresca detrás del panel
+    panelPagoRegistrado(f, pago);
   };
+}
+
+// Panel "Pago registrado" (Cobranza y Pagos usan el mismo flujo de modalPago). Muestra el resumen del pago y el
+// botón para mandar el recibo por WhatsApp. NO se cierra solo: ni al refrescarse la lista ni con la tecla Esc;
+// solo con "Cerrar". El recibo se pide a la base al abrir el panel (rpc fn_mensaje_recibo) para saber de una vez
+// si el inquilino tiene teléfono válido; así el botón abre WhatsApp al instante. El texto no se guarda ni se modifica.
+async function panelPagoRegistrado(f, pago) {
+  const m = $("#modal");
+  const pagoId = pago?.id ?? f.pago_id;
+  const marca = {}; m._panelPago = marca; // si el panel se cierra o se reemplaza antes de que responda la base, no se pinta
+  m.innerHTML = `<h2>✅ Pago registrado</h2>
+    <div class="tarjeta" style="margin-top:10px">
+      <div class="fila"><span>Cuarto</span><b>${esc(f.cuarto)} · ${esc(f.inquilino)}</b></div>
+      <div class="fila"><span>Mes</span><b>${mesCompleto(f.periodo)}</b></div>
+      <div class="fila"><span>Total pagado</span><b>${dinero(pago?.total ?? f.total_a_cobrar)}</b></div>
+      ${pago?.fecha_pago ? `<div class="fila"><span>Pagó el</span><b>${fechaCorta(pago.fecha_pago)}${pago.metodo ? " · " + esc(pago.metodo) : ""}</b></div>` : ""}
+    </div>
+    <p class="suave" id="rec-estado" style="margin-top:10px">Preparando el recibo…</p>
+    <div class="acciones">
+      <button class="btn wa" id="rec-enviar" type="button" hidden>Enviar recibo por WhatsApp</button>
+      <button class="btn" id="rec-cerrar" type="button">Cerrar</button></div>`;
+  if (!m.open) m.showModal();
+  m.oncancel = (e) => e.preventDefault(); // Esc no lo cierra
+  m.addEventListener("close", () => { m.oncancel = null; m._panelPago = null; }, { once: true });
+  $("#rec-cerrar").onclick = () => { m.oncancel = null; m._panelPago = null; m.close(); };
+
+  const { data, error } = await db.rpc("fn_mensaje_recibo", { p_pago_id: pagoId });
+  if (m._panelPago !== marca || !m.open) return;
+  const estadoRec = $("#rec-estado");
+  if (error) { estadoRec.textContent = error.message || "No se pudo preparar el recibo."; estadoRec.className = "error"; return; }
+  if (!data?.telefono_wa) {
+    estadoRec.innerHTML = '<span class="etq mal">Sin teléfono</span> Este inquilino no tiene un teléfono válido registrado. Agrégalo en su ficha para poder enviar el recibo.';
+    estadoRec.className = "";
+    return;
+  }
+  estadoRec.textContent = "Se abre WhatsApp con el recibo escrito; solo toca Enviar.";
+  const enviar = $("#rec-enviar");
+  enviar.hidden = false;
+  enviar.onclick = () => abrirWhatsApp(data.telefono_wa, data.mensaje);
 }
 
 // ---------- 6a. Pagos (consulta por mes) ----------
@@ -772,7 +805,7 @@ async function vistaPagos() {
           <div style="text-align:right"><div class="monto">${dinero(f.total_actual)}</div>${tag}${etqAjuste}</div></div>
         ${Number(f.recargo_actual) > 0 || Number(f.descuento_actual) > 0 ? `<p class="suave" style="margin:6px 0 0">Renta ${dinero(f.renta)}${Number(f.recargo_actual) > 0 ? " + recargo " + dinero(f.recargo_actual) : ""}${Number(f.descuento_actual) > 0 ? " − descuento " + dinero(f.descuento_actual) : ""}</p>` : ""}
         ${pend ? `<div class="acciones"><button class="btn primario" data-pg="${esc(f.id)}">Registrar pago</button></div>`
-               : `<div class="acciones"><button class="btn wa" type="button" data-rec="${esc(f.id)}">Enviar recibo</button></div>`}
+               : !f.cerrado ? `<div class="acciones"><button class="btn wa" type="button" data-rec="${esc(f.id)}">Enviar recibo</button></div>` : ""}
       </article>`;
     }).join("") || '<p class="vacio">Sin registros.</p>'}</div>`;
 
@@ -787,7 +820,8 @@ async function vistaPagos() {
     const f = filas.find((x) => String(x.id) === b.dataset.pg);
     modalPago({ pago_id: f.id, cuarto: f.cuarto, inquilino: f.inquilino_nombre, periodo: f.periodo, total_a_cobrar: f.total_actual });
   }));
-  // Recibo por WhatsApp de un cargo ya pagado (solo aparece en los pagados; la base lo vuelve a validar).
+  // Reenviar el recibo por WhatsApp: solo en cargos pagados de meses NO cerrados (v_pagos.cerrado = false).
+  // La base vuelve a validar que el cargo esté pagado.
   $("#contenido").querySelectorAll("[data-rec]").forEach((b) => b.addEventListener("click", () => enviarRecibo(Number(b.dataset.rec), b)));
 }
 
