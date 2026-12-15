@@ -16,6 +16,8 @@ PWA de control de rentas de 20 cuartos para estudiantes (edificios A y B). La us
 6. Si cambias `app.js`, `styles.css` o `index.html`, **sube `VERSION` en `sw.js`** para que los celulares tomen la versión nueva.
 7. Mobile-first (se usa en Android y laptop), con tema claro/oscuro. Botones de al menos 44 px de alto.
 8. Si falta una vista, función o permiso en la base, **no lo simules en la app**: dilo y pide al propietario el script SQL (se diseña en el chat de Claude).
+9. **Límite de 1,000 filas por consulta** (ajuste "Max rows" de la API de Supabase; corta sin avisar). Toda consulta nueva debe **filtrar** (por mes, año, cuarto, cargo…) **o leer una vista de una fila por periodo** (`v_estado_meses`, `v_metricas_mensuales`…); nunca leer una tabla o vista completa que crezca con los cargos. Toda consulta que lea una lista se envuelve en `conLimite(consulta, "etiqueta")` de `app.js`: si llegan 1,000 filas avisa en pantalla y deja el detalle en la consola. No se sube el límite de la API ni se usa plan de pago; `.range()` solo si no queda otra opción.
+   - Aplicado en diciembre 2026: Pagos lee sus meses de `v_estado_meses`; Gastos ofrece "Últimos 24 meses" en lugar del historial completo; Consumo trae solo los últimos 24 meses (promedio previo y alerta no cambian: la vista los calcula sobre todo el historial antes del filtro). Inquilinos (`v_estancias`) y Depósitos (`v_depositos`) siguen sin filtro (≈45 filas por año) y quedan vigilados por `conLimite`.
 
 ## Presentación (acordado en diciembre 2026)
 - Los periodos se muestran con **mes completo** ("diciembre 2026") en Cobranza, Registrar pago, Pagos y Cierre de mes. Las gráficas y las tablas anchas conservan el mes abreviado por espacio.

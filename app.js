@@ -96,6 +96,20 @@ function aviso(texto, malo = false) {
 }
 function falla(e) { console.error(e); aviso(e?.message || "Ocurrió un error", true); }
 
+// Límite de filas de Supabase: la API entrega como máximo LIMITE_FILAS por consulta ("Max rows") y NO avisa
+// cuando corta el resultado. Toda consulta que lea una LISTA pasa por conLimite(): si llegan exactamente
+// LIMITE_FILAS filas, avisa en pantalla y deja el detalle en la consola. No cambia la respuesta.
+// Regla: cada consulta nueva debe filtrar (por mes, año, cuarto, cargo…) o leer una vista de una fila por periodo.
+const LIMITE_FILAS = 1000;
+async function conLimite(consulta, etiqueta) {
+  const r = await consulta;
+  if (Array.isArray(r?.data) && r.data.length >= LIMITE_FILAS) {
+    console.warn(`[HabitaERP] La consulta "${etiqueta}" devolvió ${r.data.length} filas: es el límite de la API y pueden faltar datos.`);
+    aviso(`Se alcanzó el límite de ${LIMITE_FILAS.toLocaleString("es-MX")} filas; algunos datos pueden faltar`, true);
+  }
+  return r;
+}
+
 // Teléfono → formato de WhatsApp: 10 dígitos de México se les antepone el 52. Si no es válido, no hay botón.
 function telefonoWA(tel) {
   const d = String(tel || "").replace(/\D/g, "");
@@ -151,7 +165,7 @@ async function abrirApp() {
   $("#vista-login").hidden = true;
   $("#vista-app").hidden = false;
   // Catálogo de métodos de pago (se usa en la ventana de registrar pago)
-  const { data: mp } = await db.from("metodos_pago").select("nombre").order("nombre");
+  const { data: mp } = await conLimite(db.from("metodos_pago").select("nombre").order("nombre"), "Métodos de pago");
   estado.metodos = (mp || []).map((m) => m.nombre);
   irA(estado.tab);
   revisarRespaldo(); // recordatorio de respaldo (solo propietario); no bloquea la entrada
@@ -391,7 +405,7 @@ function irA(tab) {
 // CARGO (pago_id): en un relevo hay dos cargos del mismo cuarto y mes, cada uno con su historial.
 async function vistaCobranza() {
   const [cob, sres, res] = await Promise.all([
-    db.from("v_seguimiento_cobranza").select("*"),
+    conLimite(db.from("v_seguimiento_cobranza").select("*"), "Cobranza"),
     db.from("v_seguimiento_resumen").select("*").maybeSingle(),
     db.from("v_resumen_cobranza").select("*").eq("periodo", primerDiaMesISO()).maybeSingle(),
   ]);
@@ -460,7 +474,7 @@ async function vistaCobranza() {
 // Se lee aparte para no retrasar la lista: si la consulta falla, la fila no llega o el resultado es 0, no se
 // muestra nada. generar_cargos crea los cargos faltantes del mes en curso SIN duplicar los existentes.
 async function avisoSinCargo(caja) {
-  const { data, error } = await db.from("v_revision").select("*").eq("n", 4);
+  const { data, error } = await conLimite(db.from("v_revision").select("*").eq("n", 4), "Cobranza · aviso sin cargo");
   if (error) { console.error(error); return; }
   const faltan = Number(data?.[0]?.resultado);
   if (!(faltan > 0)) return;
@@ -501,7 +515,7 @@ function lineaSeguimiento(f) {
 // Borrar: el propietario cualquiera; el administrador solo uno suyo de las últimas 24 horas. El botón se
 // oculta cuando no aplica, pero la regla la aplica la base.
 async function detalleCargo(f) {
-  const { data, error } = await db.from("v_contactos_cobranza").select("*").eq("pago_id", f.pago_id);
+  const { data, error } = await conLimite(db.from("v_contactos_cobranza").select("*").eq("pago_id", f.pago_id), "Historial de contactos");
   if (error) return falla(error);
   const hist = data || [];
   const esProp = estado.rol === "propietario";
@@ -683,14 +697,16 @@ function modalPago(f) {
 // Fuente: v_pagos. Un pago "🔒 Cerrado" es historial fijo: ya no cambia aunque cambien rentas o inquilinos.
 // Si el cargo está pendiente, el total mostrado se recalcula con la fecha de HOY (recargo en curso).
 async function vistaPagos() {
-  const { data: periodos, error: e1 } = await db.from("v_pagos").select("periodo").order("periodo", { ascending: false });
+  // Meses del selector: v_estado_meses trae UNA fila por mes con cargos (agrupa la misma tabla pagos que v_pagos),
+  // así no se leen todos los cargos (con 52 cuartos pasarían de 1,000 filas en año y medio). La leen ambos roles.
+  const { data: periodos, error: e1 } = await conLimite(db.from("v_estado_meses").select("periodo").order("periodo", { ascending: false }), "Pagos · meses");
   if (e1) throw e1;
   const lista = [...new Set((periodos || []).map((p) => p.periodo))];
   if (!estado.filtroPagos.periodo) estado.filtroPagos.periodo = lista.includes(primerDiaMesISO()) ? primerDiaMesISO() : (lista[0] || "");
   const per = estado.filtroPagos.periodo;
   let filas = [];
   if (per) {
-    const { data, error } = await db.from("v_pagos").select("*").eq("periodo", per).order("cuarto");
+    const { data, error } = await conLimite(db.from("v_pagos").select("*").eq("periodo", per).order("cuarto"), "Pagos del mes");
     if (error) throw error;
     filas = data || [];
   }
@@ -704,7 +720,7 @@ async function vistaPagos() {
   const idsRelevo = [...new Set(filas.filter((f) => porCuarto[f.cuarto] > 1 && f.estancia_id != null).map((f) => f.estancia_id))];
   const telPorEstancia = {};
   if (idsRelevo.length) {
-    const { data: est, error: e2 } = await db.from("v_estancias").select("estancia_id,telefono").in("estancia_id", idsRelevo);
+    const { data: est, error: e2 } = await conLimite(db.from("v_estancias").select("estancia_id,telefono").in("estancia_id", idsRelevo), "Pagos · teléfonos de relevo");
     if (e2) throw e2;
     (est || []).forEach((x) => { telPorEstancia[x.estancia_id] = x.telefono; });
   }
@@ -749,7 +765,7 @@ async function vistaPagos() {
 // Fuente: v_vigencia_actual. La ocupación NO es un dato capturado: sale de la vigencia (renta + inquilino)
 // que cubre el mes actual. Sin vigencia vigente el cuarto aparece como "Vacío".
 async function vistaCuartos() {
-  const { data, error } = await db.from("v_vigencia_actual").select("*").order("cuarto");
+  const { data, error } = await conLimite(db.from("v_vigencia_actual").select("*").order("cuarto"), "Cuartos");
   if (error) throw error;
   const q = estado.busquedaCuartos.trim().toLowerCase();
   const filas = (data || []).filter((c) => !q || c.cuarto.toLowerCase().includes(q) || String(c.inquilino || "").toLowerCase().includes(q));
@@ -779,7 +795,7 @@ async function vistaCuartos() {
 }
 
 async function detalleCuarto(c) {
-  const { data: pagos, error } = await db.from("v_pagos").select("periodo,renta,fecha_pago,estado,total_actual,cerrado").eq("cuarto", c.cuarto).order("periodo", { ascending: false });
+  const { data: pagos, error } = await conLimite(db.from("v_pagos").select("periodo,renta,fecha_pago,estado,total_actual,cerrado").eq("cuarto", c.cuarto).order("periodo", { ascending: false }), "Historial de pagos del cuarto");
   if (error) return falla(error);
   const m = $("#modal");
   const num = telefonoWA(c.telefono);
@@ -929,9 +945,9 @@ function modalCambiarTelefono(f) {
 async function catalogosGastos() {
   if (estado.catGastos) return estado.catGastos;
   const [cat, med, cua] = await Promise.all([
-    db.from("categorias_gasto").select("nombre,tipo").order("nombre"),
-    db.from("medidores").select("codigo,edificio").order("codigo"),
-    db.from("cuartos").select("codigo").eq("activo", true).order("codigo"),
+    conLimite(db.from("categorias_gasto").select("nombre,tipo").order("nombre"), "Categorías de gasto"),
+    conLimite(db.from("medidores").select("codigo,edificio").order("codigo"), "Medidores"),
+    conLimite(db.from("cuartos").select("codigo").eq("activo", true).order("codigo"), "Cuartos activos"),
   ]);
   if (cat.error) throw cat.error;
   if (med.error) throw med.error;
@@ -958,15 +974,19 @@ async function vistaGastos() {
   const { mes, categoria } = estado.filtroGastos;
 
   // Filtro por mes: gastos cuyo periodo cubre ese mes (inicio ≤ mes ≤ fin).
+  // Sin mes elegido = "Últimos 24 meses": recibos que cubren alguno de los últimos 24 meses (incluye los adelantados).
+  // No hay opción de historial completo: con los años pasaría del límite de filas de la API.
+  const desde24 = mesMas(primerDiaMesISO(), -23); // 24 meses contando el actual
   let q = db.from("v_gastos").select("*");
   if (mes) q = q.lte("periodo_inicio", mes).gte("periodo_fin", mes);
+  else q = q.gte("periodo_fin", desde24);
   if (categoria) q = q.eq("categoria", categoria);
-  const { data, error } = await q.order("fecha", { ascending: false }).order("id", { ascending: false });
+  const { data, error } = await conLimite(q.order("fecha", { ascending: false }).order("id", { ascending: false }), "Gastos");
   if (error) throw error;
   const filas = data || [];
 
   // Totales de lo mostrado. Con un mes elegido se suma la parte mensual (monto_mensual de la base);
-  // con "Todos los meses" se suma el monto total de cada recibo.
+  // con "Últimos 24 meses" se suma el monto total de cada recibo de ese rango.
   const campo = mes ? "monto_mensual" : "monto";
   const suma = (tipo) => filas.filter((g) => g.tipo === tipo).reduce((s, g) => s + Number(g[campo] || 0), 0);
   const alertas = filas.filter((g) => g.alerta).length;
@@ -978,14 +998,14 @@ async function vistaGastos() {
   $("#contenido").innerHTML = `
     <div class="filtros">
       <label>Mes cubierto <select id="fg-mes">
-        <option value="" ${!mes ? "selected" : ""}>Todos los meses</option>
+        <option value="" ${!mes ? "selected" : ""}>Últimos 24 meses</option>
         ${opcionesMes.map((p) => `<option value="${p}" ${p === mes ? "selected" : ""}>${mesAnio(p)}</option>`).join("")}</select></label>
       <label>Categoría <select id="fg-cat"><option value="">Todas</option>
         ${cat.categorias.map((c) => `<option ${c.nombre === categoria ? "selected" : ""}>${esc(c.nombre)}</option>`).join("")}</select></label>
     </div>
     <div class="kpis" style="margin-top:12px">
-      <div class="kpi"><small>Operativos${mes ? " de " + mesAnio(mes) : ""}</small><b>${dinero(suma("Operativo"))}</b><small>Restan a la utilidad</small></div>
-      <div class="kpi"><small>Inversiones${mes ? " de " + mesAnio(mes) : ""}</small><b>${dinero(suma("Inversión"))}</b><small>No restan</small></div>
+      <div class="kpi"><small>Operativos${mes ? " de " + mesAnio(mes) : " · últimos 24 meses"}</small><b>${dinero(suma("Operativo"))}</b><small>Restan a la utilidad</small></div>
+      <div class="kpi"><small>Inversiones${mes ? " de " + mesAnio(mes) : " · últimos 24 meses"}</small><b>${dinero(suma("Inversión"))}</b><small>No restan</small></div>
     </div>
     ${alertas ? `<p style="margin-top:10px"><span class="etq mal">⚠ ${alertas} recibo(s) con consumo fuera de lo normal</span></p>` : ""}
     <div class="acciones"><button class="btn primario" id="g-nuevo" type="button">＋ Nuevo gasto</button></div>
@@ -1159,8 +1179,11 @@ async function vistaConsumo() {
     return;
   }
   const cat = estado.filtroConsumo.categoria;
-  const { data, error } = await db.from("v_consumo_medidor").select("*").eq("categoria", cat)
-    .order("medidor").order("mes", { ascending: false });
+  // Solo los últimos 24 meses (contando el actual; los recibos adelantados también entran). El promedio previo,
+  // la variación y la alerta NO cambian: la vista los calcula con una ventana sobre TODO el historial de cada
+  // medidor y el filtro por mes se aplica después. Orden por mes (lo más reciente arriba en cada medidor).
+  const { data, error } = await conLimite(db.from("v_consumo_medidor").select("*").eq("categoria", cat)
+    .gte("mes", mesMas(primerDiaMesISO(), -23)).order("mes", { ascending: false }).order("medidor"), "Consumo");
   if (error) throw error;
   const filas = data || [];
   const u = unidadConsumo(cat); // kWh (luz), m³ (agua); internet no tiene consumo
@@ -1175,6 +1198,7 @@ async function vistaConsumo() {
     if (!gr) grupos.push((gr = { medidor: f.medidor, cuartos: f.cuartos_atendidos, filas: [] }));
     gr.filas.push(f);
   });
+  grupos.sort((a, b) => String(a.medidor).localeCompare(String(b.medidor), "es", { numeric: true })); // medidores en orden
 
   const tabla = (gr) => `
     <div class="tabla-scroll"><table>
@@ -1198,7 +1222,7 @@ async function vistaConsumo() {
       <label>Categoría <select id="fc-cat">
         ${["Luz", "Agua", "Internet"].map((c) => `<option ${c === cat ? "selected" : ""}>${c}</option>`).join("")}</select></label>
     </div>
-    <p class="suave" style="margin-top:10px">Sale de los recibos capturados en Gastos. La variación compara en pesos el monto del mes contra el promedio de los meses anteriores.${umbral != null ? ` En rojo: más de ${Math.round(Number(umbral) * 100)}% arriba del promedio.` : ""}</p>
+    <p class="suave" style="margin-top:10px">Últimos 24 meses. Sale de los recibos capturados en Gastos. La variación compara en pesos el monto del mes contra el promedio de los meses anteriores.${umbral != null ? ` En rojo: más de ${Math.round(Number(umbral) * 100)}% arriba del promedio.` : ""}</p>
     ${grupos.length ? grupos.map((gr) => `
       <article class="tarjeta" style="margin-top:12px">
         <h3>${cat === "Luz" ? "Medidor " + esc(gr.medidor) : esc(cat) + " · " + esc(gr.medidor)}</h3>
@@ -1262,10 +1286,10 @@ async function vistaCierres() {
     return;
   }
   const [em, ci, mt, ctrl] = await Promise.all([
-    db.from("v_estado_meses").select("*").order("periodo", { ascending: false }),
-    db.from("v_cierres").select("*"),
-    db.from("v_metricas_mensuales").select("*"),
-    db.from("v_revision").select("*").in("n", [1, 2]).order("n"), // controles automáticos (solo advertencias)
+    conLimite(db.from("v_estado_meses").select("*").order("periodo", { ascending: false }), "Cierre · meses"),
+    conLimite(db.from("v_cierres").select("*"), "Cierre · fotos"),
+    conLimite(db.from("v_metricas_mensuales").select("*"), "Cierre · métricas"),
+    conLimite(db.from("v_revision").select("*").in("n", [1, 2]).order("n"), "Cierre · controles"), // controles automáticos (solo advertencias)
   ]);
   if (em.error) throw em.error;
   if (ci.error) throw ci.error;
@@ -1401,7 +1425,7 @@ async function vistaProntoPago() {
   if (!r) { $("#contenido").innerHTML = '<p class="vacio">Sin datos de Pronto Pago.</p>'; return; }
   const anio = Number(r.anio);
   if (estado.ppAnioDef == null && !estado.ppAnio) estado.ppAnioDef = anio; // año por omisión (próximo enero)
-  const { data: filas, error: e2 } = await db.rpc("fn_pronto_pago_panel", { p_anio: anio });
+  const { data: filas, error: e2 } = await conLimite(db.rpc("fn_pronto_pago_panel", { p_anio: anio }), "Pronto Pago · panel");
   if (e2) throw e2;
   const lista = filas || [];
   const def = estado.ppAnioDef ?? anio;
@@ -1514,8 +1538,8 @@ const numONull = (v) => (String(v ?? "").trim() === "" ? null : Number(v));
 async function vistaInquilinos() {
   const esProp = estado.rol === "propietario";
   const [va, ve] = await Promise.all([
-    db.from("v_vigencia_actual").select("*").order("cuarto"),
-    db.from("v_estancias").select("*"),
+    conLimite(db.from("v_vigencia_actual").select("*").order("cuarto"), "Inquilinos · vigencias"),
+    conLimite(db.from("v_estancias").select("*"), "Inquilinos · estancias"),
   ]);
   if (va.error) throw va.error;
   if (ve.error) throw ve.error;
@@ -1745,8 +1769,8 @@ function modalSalida(c, e) {
 // c = fila de v_vigencia_actual del cuarto de origen; tabRegreso = pestaña que se refresca al terminar.
 async function modalCambioCuarto(c, tabRegreso) {
   const [va, ve] = await Promise.all([
-    db.from("v_vigencia_actual").select("*").order("cuarto"),
-    db.from("v_estancias").select("cuarto,inquilino,inicio,estado").eq("estado", "Vigente"),
+    conLimite(db.from("v_vigencia_actual").select("*").order("cuarto"), "Cambio de cuarto · vigencias"),
+    conLimite(db.from("v_estancias").select("cuarto,inquilino,inicio,estado").eq("estado", "Vigente"), "Cambio de cuarto · estancias"),
   ]);
   if (va.error) return falla(va.error);
   if (ve.error) return falla(ve.error);
@@ -2336,10 +2360,10 @@ window.addEventListener("resize", () => {
 async function vistaGraficas() {
   const esProp = estado.rol === "propietario";
   const actual = primerDiaMesISO(), desde = mesMas(actual, -11);
-  const consultas = [db.from("v_metricas_mensuales").select("*").gte("mes", desde).lte("mes", actual).order("mes")];
+  const consultas = [conLimite(db.from("v_metricas_mensuales").select("*").gte("mes", desde).lte("mes", actual).order("mes"), "Gráficas · métricas")];
   if (esProp) consultas.push(
-    db.from("v_consumo_medidor").select("mes,medidor,monto,consumo,costo_unitario").eq("categoria", "Luz").gte("mes", desde).lte("mes", actual),
-    db.from("v_gasto_por_categoria").select("mes,categoria,tipo,monto").gte("mes", desde).lte("mes", actual),
+    conLimite(db.from("v_consumo_medidor").select("mes,medidor,monto,consumo,costo_unitario").eq("categoria", "Luz").gte("mes", desde).lte("mes", actual), "Gráficas · luz"),
+    conLimite(db.from("v_gasto_por_categoria").select("mes,categoria,tipo,monto").gte("mes", desde).lte("mes", actual), "Gráficas · gasto por categoría"),
   );
   const res = await Promise.all(consultas);
   res.forEach((r) => { if (r.error) throw r.error; });
@@ -2611,8 +2635,8 @@ async function descargarRespaldo(res) {
 async function vistaDepositos() {
   const esProp = estado.rol === "propietario";
   const [vd, ve] = await Promise.all([
-    db.from("v_depositos").select("*"),
-    db.from("v_estancias").select("inquilino_id,inquilino,cuarto,inicio,estado").eq("estado", "Vigente"),
+    conLimite(db.from("v_depositos").select("*"), "Depósitos"),
+    conLimite(db.from("v_estancias").select("inquilino_id,inquilino,cuarto,inicio,estado").eq("estado", "Vigente"), "Depósitos · estancias vigentes"),
   ]);
   if (vd.error) throw vd.error;
   if (ve.error) throw ve.error;
@@ -2820,7 +2844,7 @@ async function vistaAnio() {
     $("#contenido").innerHTML = '<p class="vacio">El resumen del año solo lo ve el propietario.</p>';
     return;
   }
-  const { data: anios, error } = await db.from("v_estado_anios").select("*");
+  const { data: anios, error } = await conLimite(db.from("v_estado_anios").select("*"), "Resumen del año · años");
   if (error) throw error;
   if (!anios || !anios.length) { $("#contenido").innerHTML = '<p class="vacio">Todavía no hay años con información.</p>'; return; }
   // Año sugerido: el más antiguo de los ya terminados que sigue abierto (el que toca cerrar); si no hay, el más reciente.
