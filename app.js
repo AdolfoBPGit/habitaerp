@@ -117,6 +117,25 @@ function telefonoWA(tel) {
   if (d.length === 12 && d.startsWith("52")) return d;
   return d.length >= 10 ? d : "";
 }
+// Arma el enlace wa.me y abre WhatsApp en una pestaña nueva con el mensaje ya escrito.
+// telefonoWa viene de la base con código de país (telefono_wa). La app nunca envía: el usuario toca Enviar.
+// Lo usan los mensajes de cobro (modalWhatsApp) y el recibo de pago (enviarRecibo).
+function abrirWhatsApp(telefonoWa, mensaje) {
+  window.open(`https://wa.me/${encodeURIComponent(telefonoWa)}?text=${encodeURIComponent(mensaje || "")}`, "_blank", "noopener");
+}
+
+// Recibo de pago por WhatsApp (propietario y administrador). El texto completo lo arma la base
+// (rpc fn_mensaje_recibo): la app no lo modifica, no lo guarda ni lo escribe en consola.
+// Solo sirve para cargos ya pagados; si el cargo no está pagado, la base responde con un error en español.
+async function enviarRecibo(pagoId, boton) {
+  if (boton) boton.disabled = true; // evita pedir el recibo dos veces con doble toque
+  const { data, error } = await db.rpc("fn_mensaje_recibo", { p_pago_id: pagoId });
+  if (boton) boton.disabled = false;
+  if (error) return falla(error);
+  if (!data?.telefono_wa) return aviso("Este inquilino no tiene un teléfono válido registrado. Agrégalo en su ficha para poder enviar el recibo.", true);
+  abrirWhatsApp(data.telefono_wa, data.mensaje);
+}
+
 // 'YYYY-MM-DD' → '5 dic' (para la fecha de promesa en la lista de Cobranza).
 function diaMes(f) { if (!f) return "—"; const [, m, d] = String(f).split("-"); return `${+d} ${MESES[+m - 1]}`; }
 
@@ -644,7 +663,7 @@ async function modalWhatsApp(f) {
   };
   const abrir = $("#wa-abrir");
   if (abrir) abrir.onclick = () => {
-    window.open(`https://wa.me/${encodeURIComponent(r.telefono_wa)}?text=${encodeURIComponent($("#wa-msg").value)}`, "_blank", "noopener");
+    abrirWhatsApp(r.telefono_wa, $("#wa-msg").value);
     despues();
   };
   // Al volver de WhatsApp se ofrece anotar el contacto con el medio ya puesto.
@@ -687,9 +706,17 @@ function modalPago(f) {
     });
     ok.disabled = false;
     if (error) return falla(error);
-    m.close();
     aviso(`Pago de ${f.cuarto} registrado`);
-    irA(estado.tab);
+    irA(estado.tab); // la lista se refresca detrás de la ventana
+    // Aviso de éxito con la opción de mandar el recibo. f.pago_id es el cargo recién pagado.
+    m.innerHTML = `<h2>Pago registrado</h2>
+      <p class="suave">${esc(f.cuarto)} · ${esc(f.inquilino)} · ${mesCompleto(f.periodo)}</p>
+      <p>¿Quieres mandarle el recibo por WhatsApp?</p>
+      <div class="acciones">
+        <button class="btn wa" id="pago-recibo" type="button">Enviar recibo</button>
+        <button class="btn" id="pago-listo" type="button">Listo</button></div>`;
+    $("#pago-listo").onclick = () => m.close();
+    $("#pago-recibo").onclick = (ev) => enviarRecibo(f.pago_id, ev.currentTarget);
   };
 }
 
@@ -744,7 +771,8 @@ async function vistaPagos() {
           <span class="suave">${pend ? "Sin pago · " + f.dias + " días" : "Pagó el " + fechaCorta(f.fecha_pago) + " · " + esc(f.metodo || "")}</span></div>
           <div style="text-align:right"><div class="monto">${dinero(f.total_actual)}</div>${tag}${etqAjuste}</div></div>
         ${Number(f.recargo_actual) > 0 || Number(f.descuento_actual) > 0 ? `<p class="suave" style="margin:6px 0 0">Renta ${dinero(f.renta)}${Number(f.recargo_actual) > 0 ? " + recargo " + dinero(f.recargo_actual) : ""}${Number(f.descuento_actual) > 0 ? " − descuento " + dinero(f.descuento_actual) : ""}</p>` : ""}
-        ${pend ? `<div class="acciones"><button class="btn primario" data-pg="${esc(f.id)}">Registrar pago</button></div>` : ""}
+        ${pend ? `<div class="acciones"><button class="btn primario" data-pg="${esc(f.id)}">Registrar pago</button></div>`
+               : `<div class="acciones"><button class="btn wa" type="button" data-rec="${esc(f.id)}">Enviar recibo</button></div>`}
       </article>`;
     }).join("") || '<p class="vacio">Sin registros.</p>'}</div>`;
 
@@ -759,6 +787,8 @@ async function vistaPagos() {
     const f = filas.find((x) => String(x.id) === b.dataset.pg);
     modalPago({ pago_id: f.id, cuarto: f.cuarto, inquilino: f.inquilino_nombre, periodo: f.periodo, total_a_cobrar: f.total_actual });
   }));
+  // Recibo por WhatsApp de un cargo ya pagado (solo aparece en los pagados; la base lo vuelve a validar).
+  $("#contenido").querySelectorAll("[data-rec]").forEach((b) => b.addEventListener("click", () => enviarRecibo(Number(b.dataset.rec), b)));
 }
 
 // ---------- 6b. Cuartos e inquilinos ----------

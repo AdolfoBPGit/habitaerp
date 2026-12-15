@@ -130,6 +130,14 @@ window.AYUDA = {
      "texto": "Un cargo pendiente de un mes cerrado sí se puede cobrar."
     },
     {
+     "tipo": "li",
+     "texto": "Después de registrar un pago puedes enviar el recibo por WhatsApp con el botón Enviar recibo; se abre WhatsApp con el mensaje escrito y solo tocas Enviar. Si tienes WhatsApp Business, el mensaje sale de la cuenta del dispositivo donde se abre."
+    },
+    {
+     "tipo": "li",
+     "texto": "También puedes mandarlo después: en Pagos, cada pago ya cobrado tiene su botón Enviar recibo. Si el inquilino no tiene un teléfono válido, la app avisa y no abre WhatsApp."
+    },
+    {
      "tipo": "aviso",
      "texto": "Si registraste un pago con un dato equivocado y ya no te deja corregirlo, avisa al propietario. No intentes repetirlo."
     }
