@@ -485,3 +485,18 @@ Regla: en un año cerrado no se modifican cargos ni cobros ya registrados; sí s
 
 # Operación protegida · OP01 (`OP01_restaurar_respaldo.sql`)
 `restaurar_respaldo(p_respaldo jsonb, p_confirmar text default null)` devuelve un informe (sección, concepto, respaldo, base, resultado). **Solo para proyectos de prueba.** Solo el dueño de la base (`postgres`) puede ejecutarla; se niega a correr si la base ya tiene cuartos, inquilinos o pagos, salvo con la confirmación `'VACIAR Y RESTAURAR'`. Vacía y carga las 17 tablas del respaldo en orden de dependencias, omite las columnas calculadas (`cuartos.edificio`, `pagos.total`, `vigencias.total`) para que la base las recalcule, apaga los disparadores de usuario solo durante la carga, reajusta los contadores de id, deja vacías las referencias a usuarios que no existen (`cerrado_por`, `aprobado_por`) y anota una sola fila `respaldo / RESTAURAR` en la bitácora. No restaura cuentas de acceso, `perfiles`, `bitacora` ni `respaldos_log`. Si se agregan tablas al respaldo, hay que agregarlas a la lista de `restaurar_respaldo`.
+
+# Operación protegida · OP02 (`OP02_registro_scripts.sql`)
+- **`scripts_aplicados`** (`id`, `script`, `aplicado_en`, `nota`): registro de los scripts ejecutados en el proyecto. RLS: solo el propietario lee; se escribe únicamente desde el SQL Editor con `registrar_script(p_script, p_nota)`; `registrar_scripts_previos()` anota 01 a 10 una sola vez en el proyecto real. No va en el respaldo JSON.
+- **`verificar_instalacion()`** devuelve (`control`, `resultado`, `detalle`): respaldo con las 17 tablas, RLS en todas las tablas, `anon` sin permisos, ningún disparador apagado, funciones principales presentes, `v_revision` con 3 controles y `v_consumo_medidor` con `alerta`. Solo el dueño de la base (postgres) puede ejecutarla.
+
+# Pruebas repetibles (carpeta `pruebas/`)
+No agregan tablas ni funciones al proyecto real. En la base de prueba local crean un esquema `pruebas` (tabla `pruebas.resultados` y funciones de ayuda) y simulan `auth.users` y los roles de Supabase. Las bases `habitaerp_pruebas` y `habitaerp_pruebas_destino` solo existen en tu PostgreSQL local. Ver `pruebas/LEEME.md`.
+
+# OP07 · Recibo de pago por WhatsApp
+No agrega tablas ni columnas.
+## Funciones nuevas
+| Función | Quién | Qué hace |
+|---|---|---|
+| `fn_mensaje_recibo(p_pago_id bigint)` → jsonb | propietario, administrador | Para un cargo **pagado** devuelve `{telefono, telefono_wa, mensaje}`. El mensaje trae cuarto, mes, renta, recargo (solo si hubo), descuento Pronto Pago (solo si hubo), total, fecha y método. Primer mes con prorrateo: "Renta del mes (proporcional)"; último mes con monto de salida: "Monto del último mes". Con un cargo pendiente da error. Sin folio. |
+| `_dinero_recibo(numeric)` → text | interna | Formato de dinero del recibo ($2,500 o $2,500.50). |
