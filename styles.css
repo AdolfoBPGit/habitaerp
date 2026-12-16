@@ -208,3 +208,10 @@ td.num, th.num { text-align: right; }
 .act-frase { margin: 4px 0 0; overflow-wrap: anywhere; }
 .act-etqs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .act-pie { text-align: center; margin-top: 12px; }
+
+/* Fase 4 · Administrar cuartos (solo propietario): encabezados por edificio y piso, etiqueta "Inactivo"
+   y casillas de 44 px de alto (Desde siempre, Activo). */
+.gc-grupo { margin: 16px 0 0; font-size: 1rem; }
+.etq.gris { background: var(--borde); color: var(--suave); }
+label.casilla { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--txt); font-size: .95rem; }
+label.casilla input { width: 22px; height: 22px; margin: 0; flex: none; }

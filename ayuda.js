@@ -392,6 +392,10 @@ window.AYUDA = {
      "texto": "Actividad: aquí ves qué registró cada persona (quién, cuándo y qué)."
     },
     {
+     "tipo": "li",
+     "texto": "Administrar cuartos: aquí das de alta cuartos nuevos (uno o varios a la vez), cambias su piso, medidor o fecha de apertura y desactivas los que ya no se usan."
+    },
+    {
      "tipo": "aviso",
      "texto": "Los respaldos tienen datos personales. Nunca los subas a GitHub."
     }

@@ -14,7 +14,7 @@
    SECCIONES DE ESTE ARCHIVO
      1. Conexión y estado      4. Cobranza del día
      2. Utilidades             5. Registrar pago
-     3. Sesión y navegación    6. Pagos · Cuartos
+     3. Sesión y navegación    6. Pagos · Cuartos · Administrar cuartos (Fase 4, solo propietario)
         (3b. Verificación en dos pasos del propietario)
                                7. Menú "Más" · Gastos · Consumo · Cierre de mes · Pronto Pago
                                   · Inquilinos y estancias · Gráficas · Respaldo (Fase 2)
@@ -50,6 +50,8 @@ estado.graficas = [];
 // Actividad (solo propietario): filtros (null = valores por omisión: últimos 30 días) y usuarios para el filtro.
 estado.filtroActividad = null;
 estado.usuariosActividad = null;
+// Administrar cuartos (solo propietario): filtros de la lista de gestión.
+estado.gestCuartos = { edificio: "", estado: "" };
 // Respaldo: true si la base indica que toca respaldar (ultimo_respaldo.recordar; solo propietario).
 estado.recordarRespaldo = false;
 // Depósitos: filtro de la lista ("pendientes" = pendientes de liquidar) y búsqueda.
@@ -415,11 +417,12 @@ document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("cli
 // Cambia de pestaña y carga su contenido. Cualquier error de consulta se muestra como aviso rojo.
 // Los módulos de la Fase 2 (Gastos, …) se abren desde "Más"; mientras están abiertos se resalta "Más".
 function irA(tab) {
-  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio, ayuda: vistaAyuda, cuenta: vistaCuenta, actividad: vistaActividad };
+  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio, ayuda: vistaAyuda, cuenta: vistaCuenta, actividad: vistaActividad, gestioncuartos: vistaGestionCuartos };
   if (!vistas[tab]) tab = "cobranza"; // ruta antigua o desconocida (p. ej. "revision")
   estado.tab = tab;
   const PRINCIPALES = ["cobranza", "pagos", "cuartos"];
-  const marcada = PRINCIPALES.includes(tab) ? tab : "mas";
+  // Administrar cuartos se abre desde Cuartos: deja marcada esa pestaña.
+  const marcada = PRINCIPALES.includes(tab) ? tab : tab === "gestioncuartos" ? "cuartos" : "mas";
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("activa", b.dataset.tab === marcada));
   $("#contenido").innerHTML = '<p class="vacio">Cargando…</p>';
   vistas[tab]().catch(falla);
@@ -883,6 +886,7 @@ async function vistaCuartos() {
       <div class="kpi"><small>Renta mensual</small><b>${dinero(renta)}</b></div>
     </div>
     ${bloqueEdificios(edif)}
+    ${estado.rol === "propietario" ? '<div class="acciones"><button class="btn" id="ir-gestion" type="button">🛠️ Administrar cuartos</button></div>' : ""}
     <label>Buscar <input id="b-cuartos" placeholder="Cuarto o nombre" value="${esc(estado.busquedaCuartos)}"></label>
     <div class="lista">${filas.map((c) => `
       <article class="tarjeta" data-c="${esc(c.cuarto)}" style="cursor:pointer">
@@ -892,6 +896,9 @@ async function vistaCuartos() {
           <span class="etq ${c.estado === "Activo" ? "ok" : "aviso"}">${c.estado === "Activo" ? "Ocupado" : "Vacío"}</span></div></div>
       </article>`).join("") || '<p class="vacio">Sin resultados.</p>'}</div>`;
 
+  // Administrar cuartos (solo propietario; el botón ni se pinta para el administrador).
+  const irGestion = $("#ir-gestion");
+  if (irGestion) irGestion.onclick = () => irA("gestioncuartos");
   $("#b-cuartos").oninput = (e) => {
     estado.busquedaCuartos = e.target.value;
     clearTimeout(vistaCuartos._t);
@@ -930,6 +937,292 @@ async function detalleCuarto(c) {
   if (ocupado) $("#det-cambio").onclick = () => modalCambioCuarto(c, "cuartos");
 }
 
+
+// ---------- 6c. Administrar cuartos (solo propietario · Fase 4 · 4.3) ----------
+// Alta de cuartos (uno o un lote), edición, activar/desactivar y borrar uno creado por error.
+// Fuentes de lectura:
+//  · v_cuartos_gestion: TODOS los cuartos (también inactivos y por abrir) con codigo, edificio, edificio_nombre, piso,
+//    piso_nombre, medidor, existe_desde, activo, notas, estado ('Ocupado', 'Vacío', 'Por abrir', 'Inactivo'),
+//    inquilino y tiene_historial. El estado lo calcula la base; aquí no se recalcula.
+//  · edificios (codigo, nombre, activo, existe_desde) y medidores (codigo, edificio) para los selectores.
+// Toda escritura pasa por funciones de la base (nunca insert/update/delete directos a cuartos):
+//  fn_siguiente_codigo_cuarto(p_edificio) → 'A11' · crear_cuartos(...) → cuartos creados (todo o nada)
+//  editar_cuarto(p_codigo, p_cambios) → p_cambios lleva SOLO lo que cambió (piso, existe_desde, medidor, notas, activo)
+//  eliminar_cuarto(p_codigo) → solo si no tiene historia.
+// Los mensajes de error de la base ya vienen en español: se muestran tal cual dentro del formulario.
+// Medidores: la base solo tiene los de los edificios A y B; darlos de alta es el módulo 4.4 (aquí no se crean).
+const PISOS_LISTA = [0, 1, 2, 3, 4, 5];
+const nombrePiso = (p) => (Number(p) === 0 ? "Planta baja" : `Piso ${p}`);
+// Colores sobrios por estado (la etiqueta "gris" es nueva en styles.css).
+const ETQ_ESTADO_CUARTO = { "Ocupado": "ok", "Vacío": "aviso", "Por abrir": "info", "Inactivo": "gris" };
+// Código = letra del edificio + dos dígitos (5 → A05). Solo para la vista previa: el código real lo arma la base.
+const codigoCuarto = (ed, n) => `${ed}${String(n).padStart(2, "0")}`;
+
+async function catalogosCuartos() {
+  const [ed, med] = await Promise.all([
+    conLimite(db.from("edificios").select("codigo, nombre, activo, existe_desde").order("codigo"), "Edificios"),
+    conLimite(db.from("medidores").select("codigo, edificio").order("codigo"), "Medidores"),
+  ]);
+  if (ed.error) throw ed.error;
+  if (med.error) throw med.error;
+  return { edificios: ed.data || [], medidores: med.data || [] };
+}
+
+async function vistaGestionCuartos() {
+  // Misma guarda que las demás pantallas del propietario (también si se llama irA("gestioncuartos") a mano).
+  if (estado.rol !== "propietario") {
+    $("#contenido").innerHTML = '<p class="vacio">Esta sección es solo del propietario.</p>';
+    return;
+  }
+  const [lista, cat] = await Promise.all([
+    conLimite(db.from("v_cuartos_gestion").select("*").order("codigo"), "Administrar cuartos"),
+    catalogosCuartos(),
+  ]);
+  if (lista.error) throw lista.error;
+  const todos = lista.data || [];
+  const f = estado.gestCuartos;
+  const filas = todos.filter((c) => (!f.edificio || c.edificio === f.edificio) && (!f.estado || c.estado === f.estado));
+  // Agrupar por edificio y piso; dentro de cada grupo, por código.
+  const grupos = new Map();
+  filas.slice()
+    .sort((a, b) => String(a.edificio).localeCompare(String(b.edificio)) || Number(a.piso) - Number(b.piso) || String(a.codigo).localeCompare(String(b.codigo)))
+    .forEach((c) => {
+      const k = c.edificio + "|" + c.piso;
+      if (!grupos.has(k)) grupos.set(k, { titulo: `${c.edificio_nombre || "Edificio " + c.edificio} · ${c.piso_nombre || nombrePiso(c.piso)}`, cuartos: [] });
+      grupos.get(k).cuartos.push(c);
+    });
+  const codigosEd = [...new Set([...cat.edificios.map((e) => e.codigo), ...todos.map((c) => c.edificio)])].sort();
+  const nombreEd = (cod) => cat.edificios.find((e) => e.codigo === cod)?.nombre || "Edificio " + cod;
+  const ESTADOS = ["Ocupado", "Vacío", "Por abrir", "Inactivo"];
+
+  $("#contenido").innerHTML = `
+    <div class="acciones" style="margin-top:0">
+      <button class="btn" id="gc-volver" type="button">‹ Cuartos</button>
+      <button class="btn primario" id="gc-nuevo" type="button">＋ Nuevo cuarto / varios cuartos</button></div>
+    <div class="filtros" style="margin-top:10px">
+      <label>Edificio <select id="gc-f-ed"><option value="">Todos</option>${codigosEd.map((e) =>
+        `<option value="${esc(e)}" ${e === f.edificio ? "selected" : ""}>${esc(nombreEd(e))}</option>`).join("")}</select></label>
+      <label>Estado <select id="gc-f-est"><option value="">Todos</option>${ESTADOS.map((s) =>
+        `<option ${s === f.estado ? "selected" : ""}>${s}</option>`).join("")}</select></label>
+    </div>
+    <p class="suave" style="margin-top:10px">${filas.length} de ${todos.length} cuarto(s)</p>
+    ${[...grupos.values()].map((g) => `
+      <h3 class="gc-grupo">${esc(g.titulo)}</h3>
+      <div class="lista" style="margin-top:6px">${g.cuartos.map(filaGestionCuarto).join("")}</div>`).join("")
+      || '<p class="vacio">No hay cuartos con esos filtros.</p>'}`;
+
+  $("#gc-volver").onclick = () => irA("cuartos");
+  $("#gc-nuevo").onclick = () => modalNuevosCuartos(cat);
+  $("#gc-f-ed").onchange = (e) => { f.edificio = e.target.value; irA("gestioncuartos"); };
+  $("#gc-f-est").onchange = (e) => { f.estado = e.target.value; irA("gestioncuartos"); };
+  const cuarto = (cod) => todos.find((c) => c.codigo === cod);
+  $("#contenido").querySelectorAll("[data-gc-editar]").forEach((b) => b.addEventListener("click", () => modalEditarCuarto(cuarto(b.dataset.gcEditar), cat)));
+  $("#contenido").querySelectorAll("[data-gc-borrar]").forEach((b) => b.addEventListener("click", () => eliminarCuarto(cuarto(b.dataset.gcBorrar), b)));
+}
+
+// Una fila de la gestión: código, estado, inquilino, medidor, fecha de apertura (si está por abrir) y notas.
+// Eliminar solo aparece si el cuarto no tiene ninguna historia (tiene_historial = false; la base lo vuelve a revisar).
+function filaGestionCuarto(c) {
+  return `<article class="tarjeta">
+    <div><strong>${esc(c.codigo)}</strong> <span class="etq ${ETQ_ESTADO_CUARTO[c.estado] || "info"}">${esc(c.estado)}</span>${c.inquilino ? ` · ${esc(c.inquilino)}` : ""}<br>
+      <span class="suave">${c.medidor ? "Medidor " + esc(c.medidor) : "Sin medidor"}${c.estado === "Por abrir" && c.existe_desde ? " · abre el " + fechaLarga(c.existe_desde) : ""}</span>
+      ${c.notas ? `<p class="suave act-frase">📝 ${esc(c.notas)}</p>` : ""}</div>
+    <div class="acciones">
+      <button class="btn" data-gc-editar="${esc(c.codigo)}" type="button">Editar</button>
+      ${c.tiene_historial ? "" : `<button class="btn peligro" data-gc-borrar="${esc(c.codigo)}" type="button">Eliminar</button>`}</div>
+  </article>`;
+}
+
+// Selector de piso: Planta baja, Piso 1 … Piso 5 y "Otro" (número de 0 a 30). pre = prefijo de los ids.
+function campoPiso(pre, piso) {
+  const p = piso == null ? 0 : Number(piso);
+  const otro = !PISOS_LISTA.includes(p);
+  return `<label>Piso <select id="${pre}-piso">${PISOS_LISTA.map((n) => `<option value="${n}" ${!otro && n === p ? "selected" : ""}>${nombrePiso(n)}</option>`).join("")}
+      <option value="otro" ${otro ? "selected" : ""}>Otro…</option></select></label>
+    <label id="${pre}-otro-lbl" ${otro ? "" : "hidden"}>Número de piso <input type="number" id="${pre}-otro" min="0" max="30" step="1" inputmode="numeric" value="${otro ? esc(p) : ""}"></label>`;
+}
+function activarCampoPiso(pre) {
+  $(`#${pre}-piso`).onchange = (e) => { $(`#${pre}-otro-lbl`).hidden = e.target.value !== "otro"; };
+}
+// Devuelve el piso elegido como número, o NaN si "Otro" está vacío o no es entero.
+function leerPiso(pre) {
+  const v = $(`#${pre}-piso`).value;
+  const t = v === "otro" ? $(`#${pre}-otro`).value.trim() : v;
+  return t === "" || !/^\d+$/.test(t) ? NaN : Number(t);
+}
+// Opciones de medidor: solo los del mismo edificio + "Sin medidor". Si el actual no está en la lista, se agrega.
+function opcionesMedidor(cat, edificio, actual, textoSin) {
+  const lista = cat.medidores.filter((x) => x.edificio === edificio).map((x) => x.codigo);
+  if (actual && !lista.includes(actual)) lista.unshift(actual);
+  return `<option value="">${textoSin}</option>` + lista.map((c) => `<option value="${esc(c)}" ${c === actual ? "selected" : ""}>${esc(c)}</option>`).join("");
+}
+
+// Crear uno o varios cuartos (crear_cuartos, todo o nada). El número inicial se precarga con
+// fn_siguiente_codigo_cuarto al elegir edificio. Si la base rechaza, el formulario se queda como estaba.
+function modalNuevosCuartos(cat) {
+  const m = $("#modal");
+  const activos = cat.edificios.filter((e) => e.activo);
+  if (!activos.length) return aviso("No hay edificios activos para dar de alta cuartos.", true);
+  m.innerHTML = `<form method="dialog" id="form-nc">
+    <h2>Nuevo cuarto / varios cuartos</h2>
+    <label>Edificio <select id="nc-ed" required>${activos.map((e) => `<option value="${esc(e.codigo)}">${esc(e.nombre || "Edificio " + e.codigo)}</option>`).join("")}</select></label>
+    <div class="dos-col">${campoPiso("nc", 0)}</div>
+    <label>Cuántos <select id="nc-modo"><option value="uno">Un cuarto</option><option value="rango">Varios (rango)</option></select></label>
+    <div class="dos-col">
+      <label>Número inicial <input type="number" id="nc-desde" min="1" max="99" step="1" inputmode="numeric" required></label>
+      <label id="nc-hasta-lbl" hidden>Número final <input type="number" id="nc-hasta" min="1" max="99" step="1" inputmode="numeric"></label>
+    </div>
+    <p id="nc-previa" class="suave" style="margin-top:6px"></p>
+    <label>Existe desde <input type="date" id="nc-existe" value="${hoyISO()}" required></label>
+    <p class="suave" style="margin-top:4px">Antes de esa fecha el cuarto no aparece ni cuenta como vacío.</p>
+    <label>Medidor de luz <select id="nc-med"></select></label>
+    <label>Notas <textarea id="nc-notas" rows="2" maxlength="500" placeholder="Opcional"></textarea></label>
+    <p class="error" id="nc-error" role="alert"></p>
+    <div class="acciones">
+      <button class="btn primario" id="nc-ok" type="submit">Crear</button>
+      <button class="btn" type="button" id="nc-cancel">Cancelar</button></div>
+  </form>`;
+  m.showModal();
+  activarCampoPiso("nc");
+  $("#nc-cancel").onclick = () => m.close();
+  const err = $("#nc-error");
+  const num = (id) => { const t = $(id).value.trim(); return /^\d+$/.test(t) ? Number(t) : NaN; };
+  const rango = () => $("#nc-modo").value === "rango";
+
+  // Vista previa en vivo: "Se crearán: A11 a A20 (10 cuartos)". Las reglas se repiten aquí solo como aviso;
+  // la base las vuelve a validar y su mensaje manda.
+  const previa = () => {
+    const ed = $("#nc-ed").value, d = num("#nc-desde"), h = rango() ? num("#nc-hasta") : d;
+    const p = $("#nc-previa");
+    p.className = "suave";
+    if (isNaN(d) || (rango() && isNaN(h))) { p.textContent = "Escribe el número del cuarto."; return; }
+    let regla = "";
+    if (d < 1 || h > 99 || h < 1 || d > 99) regla = "Los números de cuarto van del 1 al 99.";
+    else if (h < d) regla = "El número final no puede ser menor que el inicial.";
+    else if (h - d + 1 > 30) regla = "Máximo 30 cuartos por lote.";
+    if (regla) { p.textContent = regla; p.className = "error"; return; }
+    const n = h - d + 1;
+    p.textContent = n === 1 ? `Se creará: ${codigoCuarto(ed, d)} (1 cuarto)` : `Se crearán: ${codigoCuarto(ed, d)} a ${codigoCuarto(ed, h)} (${n} cuartos)`;
+  };
+  // Al elegir edificio: medidores de ese edificio y siguiente número libre (de la base).
+  const alElegirEdificio = async () => {
+    const ed = $("#nc-ed").value;
+    $("#nc-med").innerHTML = opcionesMedidor(cat, ed, null, "Sin medidor (asignar después)");
+    err.textContent = "";
+    const marca = (alElegirEdificio._m = {});
+    const { data, error } = await db.rpc("fn_siguiente_codigo_cuarto", { p_edificio: ed });
+    if (alElegirEdificio._m !== marca || !m.open) return;
+    if (error) { err.textContent = error.message || "No se pudo obtener el siguiente número."; previa(); return; }
+    const n = parseInt(String(data || "").slice(1), 10);
+    if (!isNaN(n)) { $("#nc-desde").value = n; if (rango() && !$("#nc-hasta").value) $("#nc-hasta").value = n; }
+    previa();
+  };
+  $("#nc-ed").onchange = alElegirEdificio;
+  $("#nc-modo").onchange = () => {
+    $("#nc-hasta-lbl").hidden = !rango();
+    if (rango() && !$("#nc-hasta").value) $("#nc-hasta").value = $("#nc-desde").value;
+    previa();
+  };
+  ["#nc-desde", "#nc-hasta"].forEach((id) => $(id).addEventListener("input", previa));
+  alElegirEdificio();
+
+  $("#form-nc").onsubmit = async (e) => {
+    e.preventDefault();
+    err.textContent = "";
+    const ed = $("#nc-ed").value, d = num("#nc-desde"), h = rango() ? num("#nc-hasta") : null;
+    const piso = leerPiso("nc");
+    const existe = $("#nc-existe").value;
+    if (isNaN(d) || (rango() && isNaN(h))) { err.textContent = "Escribe el número del cuarto."; return; }
+    if (isNaN(piso)) { err.textContent = "Escribe el número de piso (0 a 30)."; return; }
+    if (!existe) { err.textContent = "Indica desde qué fecha existe el cuarto."; return; }
+    const med = $("#nc-med").value || null;
+    const n = h == null ? 1 : h - d + 1;
+    const codigos = h == null || h === d ? codigoCuarto(ed, d) : `${codigoCuarto(ed, d)} a ${codigoCuarto(ed, h)}`;
+    const edNombre = cat.edificios.find((x) => x.codigo === ed)?.nombre || "Edificio " + ed;
+    const resumen = `Vas a crear ${n} ${n === 1 ? "cuarto" : "cuartos"}: ${codigos} · ${edNombre} · ${nombrePiso(piso)} · ${n === 1 ? "existe" : "existen"} desde ${fechaLarga(existe)} · ${med ? "Medidor " + med : "Sin medidor"}. ¿Confirmas?`;
+    if (!confirm(resumen)) return;
+    const ok = $("#nc-ok");
+    ok.disabled = true; // evita doble clic = doble alta
+    const { data, error } = await db.rpc("crear_cuartos", {
+      p_edificio: ed, p_piso: piso, p_numero_desde: d, p_numero_hasta: h, p_existe_desde: existe,
+      p_medidor: med, p_notas: $("#nc-notas").value.trim() || null,
+    });
+    ok.disabled = false;
+    if (error) { err.textContent = error.message || "No se pudieron crear los cuartos."; return; }
+    const creados = (data || []).map((c) => c.codigo);
+    m.close();
+    aviso(creados.length === 1 ? `Se creó 1 cuarto: ${creados[0]}` : `Se crearon ${creados.length} cuartos: ${creados.join(", ")}`);
+    irA("gestioncuartos");
+  };
+}
+
+// Editar un cuarto: el código es de solo lectura. Se envía en p_cambios SOLO lo que el usuario modificó;
+// si no cambió nada no se llama a la base.
+function modalEditarCuarto(c, cat) {
+  if (!c) return;
+  const m = $("#modal");
+  const orig = { piso: Number(c.piso), existe_desde: c.existe_desde || null, medidor: c.medidor || null, notas: c.notas || null, activo: !!c.activo };
+  m.innerHTML = `<form method="dialog" id="form-ec">
+    <h2>Editar cuarto</h2>
+    <label>Código <input value="${esc(c.codigo)}" readonly></label>
+    <div class="dos-col">${campoPiso("ec", c.piso)}</div>
+    <label>Existe desde <input type="date" id="ec-existe" value="${esc(c.existe_desde || "")}" ${c.existe_desde ? "" : "disabled"}></label>
+    <label class="casilla"><input type="checkbox" id="ec-siempre" ${c.existe_desde ? "" : "checked"}> Desde siempre</label>
+    <label>Medidor de luz <select id="ec-med">${opcionesMedidor(cat, c.edificio, c.medidor, "Sin medidor")}</select></label>
+    ${c.tiene_historial && c.medidor ? '<p class="suave" style="margin-top:4px">Este cuarto ya tiene cargos: su medidor no se puede cambiar desde aquí.</p>' : ""}
+    <label>Notas <textarea id="ec-notas" rows="2" maxlength="500" placeholder="Opcional">${esc(c.notas || "")}</textarea></label>
+    <label class="casilla"><input type="checkbox" id="ec-activo" ${c.activo ? "checked" : ""}> Activo</label>
+    <p class="suave" id="ec-ayuda-activo" style="margin-top:4px" ${c.activo ? "hidden" : ""}>Un cuarto con inquilino no se puede desactivar: primero registra su salida.</p>
+    <p class="error" id="ec-error" role="alert"></p>
+    <div class="acciones">
+      <button class="btn primario" id="ec-ok" type="submit">Guardar</button>
+      <button class="btn" type="button" id="ec-cancel">Cancelar</button></div>
+  </form>`;
+  m.showModal();
+  activarCampoPiso("ec");
+  $("#ec-cancel").onclick = () => m.close();
+  $("#ec-siempre").onchange = (e) => { $("#ec-existe").disabled = e.target.checked; };
+  $("#ec-activo").onchange = (e) => { $("#ec-ayuda-activo").hidden = e.target.checked; };
+  const err = $("#ec-error");
+
+  $("#form-ec").onsubmit = async (e) => {
+    e.preventDefault();
+    err.textContent = "";
+    const piso = leerPiso("ec");
+    if (isNaN(piso)) { err.textContent = "Escribe el número de piso (0 a 30)."; return; }
+    const siempre = $("#ec-siempre").checked;
+    const fecha = $("#ec-existe").value;
+    if (!siempre && !fecha) { err.textContent = "Indica la fecha o marca «Desde siempre»."; return; }
+    const nuevo = {
+      piso, existe_desde: siempre ? null : fecha, medidor: $("#ec-med").value || null,
+      notas: $("#ec-notas").value.trim() || null, activo: $("#ec-activo").checked,
+    };
+    // Solo las llaves que cambiaron (cualquier otra llave la rechaza la base).
+    const cambios = {};
+    Object.keys(nuevo).forEach((k) => { if (nuevo[k] !== orig[k]) cambios[k] = nuevo[k]; });
+    if (!Object.keys(cambios).length) return aviso("No hay cambios");
+    const ok = $("#ec-ok");
+    ok.disabled = true;
+    const { error } = await db.rpc("editar_cuarto", { p_codigo: c.codigo, p_cambios: cambios });
+    ok.disabled = false;
+    if (error) { err.textContent = error.message || "No se pudo guardar."; return; }
+    m.close();
+    aviso(`Cuarto ${c.codigo} actualizado`);
+    irA("gestioncuartos");
+  };
+}
+
+// Eliminar: solo cuartos sin ninguna historia (el botón no se pinta si tiene_historial; la base lo vuelve a revisar).
+async function eliminarCuarto(c, boton) {
+  if (!c || c.tiene_historial) return;
+  if (!confirm(`¿Eliminar el cuarto ${c.codigo}? Esto no se puede deshacer. Solo se permite porque no tiene ninguna historia.`)) return;
+  boton.disabled = true;
+  const { error } = await db.rpc("eliminar_cuarto", { p_codigo: c.codigo });
+  boton.disabled = false;
+  if (error) return falla(error);
+  aviso(`Cuarto ${c.codigo} eliminado`);
+  irA("gestioncuartos");
+}
 
 // ---------- 7a. Menú "Más" ----------
 // Módulos de la Fase 2. Cada uno indica si es solo del propietario: al administrador no se le muestra
