@@ -18,6 +18,7 @@
         (3b. Verificación en dos pasos del propietario)
                                7. Menú "Más" · Gastos · Consumo · Cierre de mes · Pronto Pago
                                   · Inquilinos y estancias · Gráficas · Respaldo (Fase 2)
+                                  · Actividad (Fase 4, solo propietario) · Mi cuenta
    ===================================================================== */
 
 // ---------- 1. Conexión y estado ----------
@@ -46,6 +47,9 @@ estado.ppAnioDef = null; // año que la base evalúa por omisión (se guarda la 
 estado.inq = { vista: "cuartos", filtro: "Vigente", q: "" };
 // Gráficas: definiciones de las gráficas en pantalla (se vuelven a dibujar al cambiar el ancho).
 estado.graficas = [];
+// Actividad (solo propietario): filtros (null = valores por omisión: últimos 30 días) y usuarios para el filtro.
+estado.filtroActividad = null;
+estado.usuariosActividad = null;
 // Respaldo: true si la base indica que toca respaldar (ultimo_respaldo.recordar; solo propietario).
 estado.recordarRespaldo = false;
 // Depósitos: filtro de la lista ("pendientes" = pendientes de liquidar) y búsqueda.
@@ -81,6 +85,15 @@ function mesMas(iso, n) {
   m = (((m - 1) % 12) + 12) % 12 + 1;
   return `${y}-${String(m).padStart(2, "0")}-01`;
 }
+// Fecha de hace n días en hora local, como 'YYYY-MM-DD' (se arma con los componentes locales, sin parsear texto).
+function diasAtrasISO(n) {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+// 'YYYY-MM-DD' → '1 de junio de 2027' (texto largo; se corta a mano por la zona horaria).
+function fechaLarga(f) { if (!f) return "—"; const [y, m, d] = String(f).split("-"); return `${+d} de ${MESES_LARGOS[+m - 1]} de ${y}`; }
+
 // <input type="month"> usa 'YYYY-MM'; la base guarda los periodos como 'YYYY-MM-01'.
 const aMes = (iso) => (iso ? String(iso).slice(0, 7) : "");
 const deMes = (v) => (v ? v + "-01" : null);
@@ -402,7 +415,7 @@ document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("cli
 // Cambia de pestaña y carga su contenido. Cualquier error de consulta se muestra como aviso rojo.
 // Los módulos de la Fase 2 (Gastos, …) se abren desde "Más"; mientras están abiertos se resalta "Más".
 function irA(tab) {
-  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio, ayuda: vistaAyuda, cuenta: vistaCuenta };
+  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio, ayuda: vistaAyuda, cuenta: vistaCuenta, actividad: vistaActividad };
   if (!vistas[tab]) tab = "cobranza"; // ruta antigua o desconocida (p. ej. "revision")
   estado.tab = tab;
   const PRINCIPALES = ["cobranza", "pagos", "cuartos"];
@@ -828,8 +841,36 @@ async function vistaPagos() {
 // ---------- 6b. Cuartos e inquilinos ----------
 // Fuente: v_vigencia_actual. La ocupación NO es un dato capturado: sale de la vigencia (renta + inquilino)
 // que cubre el mes actual. Sin vigencia vigente el cuarto aparece como "Vacío".
+// Piso junto al código del cuarto: 0 → "PB", 1 → "Piso 1". Sin dato (vista anterior a la Fase 4) no se muestra.
+function etqPiso(piso) {
+  if (piso == null || piso === "") return "";
+  return ` <span class="etq info">${Number(piso) === 0 ? "PB" : "Piso " + esc(piso)}</span>`;
+}
+// Bloque "Edificios y pisos" (v_edificios_pisos). r = respuesta {data, error} de la consulta. Si la vista falla
+// no se rompe la pantalla Cuartos: se muestra el mensaje de la base dentro del bloque.
+function bloqueEdificios(r) {
+  if (r.error) return `<article class="tarjeta" style="margin-top:10px"><h3>🏢 Edificios y pisos</h3><p class="error">${esc(r.error.message || "No se pudo leer la vista de edificios.")}</p></article>`;
+  const filas = r.data || [];
+  if (!filas.length) return "";
+  return `<article class="tarjeta edificios" style="margin-top:10px"><h3>🏢 Edificios y pisos</h3>
+    ${filas.map((e) => `<div class="fila edif-fila">
+      <div><b>${esc(e.edificio_nombre || e.edificio)} · ${esc(e.piso_nombre)}</b>
+        ${Number(e.por_abrir) > 0 ? `<br><span class="suave">Por abrir: ${esc(e.por_abrir)}${e.abre_el ? ` (a partir del ${fechaLarga(e.abre_el)})` : ""}</span>` : ""}</div>
+      ${Number(e.cuartos) > 0 ? `<div class="edif-num"><span>${esc(e.cuartos)} cuartos</span>
+        <span class="etq ok">${esc(e.ocupados)} ocupados</span>
+        <span class="etq aviso">${esc(e.vacios)} vacíos</span></div>` : ""}</div>`).join("")}
+  </article>`;
+}
+
+// Fase 4: v_vigencia_actual trae además edificio, piso (0 = planta baja) y existe_desde. El bloque
+// "Edificios y pisos" (solo consulta, ambos roles) sale de v_edificios_pisos: una fila por edificio y piso con
+// cuartos, ocupados, vacíos y por_abrir / abre_el (cuartos que aún no existen). Se pinta en el orden de la vista.
 async function vistaCuartos() {
-  const { data, error } = await conLimite(db.from("v_vigencia_actual").select("*").order("cuarto"), "Cuartos");
+  const [vig, edif] = await Promise.all([
+    conLimite(db.from("v_vigencia_actual").select("*").order("cuarto"), "Cuartos"),
+    conLimite(db.from("v_edificios_pisos").select("*"), "Edificios y pisos"),
+  ]);
+  const { data, error } = vig;
   if (error) throw error;
   const q = estado.busquedaCuartos.trim().toLowerCase();
   const filas = (data || []).filter((c) => !q || c.cuarto.toLowerCase().includes(q) || String(c.inquilino || "").toLowerCase().includes(q));
@@ -841,10 +882,11 @@ async function vistaCuartos() {
       <div class="kpi"><small>Ocupados</small><b>${ocupados.length} / ${(data || []).length}</b></div>
       <div class="kpi"><small>Renta mensual</small><b>${dinero(renta)}</b></div>
     </div>
+    ${bloqueEdificios(edif)}
     <label>Buscar <input id="b-cuartos" placeholder="Cuarto o nombre" value="${esc(estado.busquedaCuartos)}"></label>
     <div class="lista">${filas.map((c) => `
       <article class="tarjeta" data-c="${esc(c.cuarto)}" style="cursor:pointer">
-        <div class="fila"><div><strong>${esc(c.cuarto)}</strong> · ${esc(c.inquilino || "Vacío")}<br>
+        <div class="fila"><div><strong>${esc(c.cuarto)}</strong>${etqPiso(c.piso)} · ${esc(c.inquilino || "Vacío")}<br>
           <span class="suave">Medidor ${esc(c.medidor || "—")}${c.inicio_estancia ? " · desde " + fechaCorta(c.inicio_estancia) : ""}${c.fin_estancia ? " · Salió el " + fechaCorta(c.fin_estancia) : ""}</span></div>
           <div style="text-align:right"><div class="monto">${c.total != null ? dinero(c.total) : "—"}</div>
           <span class="etq ${c.estado === "Activo" ? "ok" : "aviso"}">${c.estado === "Activo" ? "Ocupado" : "Vacío"}</span></div></div>
@@ -896,6 +938,8 @@ const MODULOS = [
   { tab: "gastos", ico: "🧾", titulo: "Gastos", desc: "Recibos de luz, agua, internet y otros gastos", soloPropietario: true },
   { tab: "consumo", ico: "⚡", titulo: "Consumo", desc: "Luz por medidor, agua e internet: costo y variación", soloPropietario: true },
   { tab: "cierres", ico: "🔒", titulo: "Cierre de mes", desc: "Cerrar y reabrir meses; foto financiera del cierre", soloPropietario: true },
+  // Actividad: la bitácora en frases (rpc fn_actividad). Solo propietario; la vista también revisa el rol.
+  { tab: "actividad", ico: "🕒", titulo: "Actividad", desc: "Qué registró cada persona: quién, cuándo y qué", soloPropietario: true },
   // Inquilinos: alta, salida y edición para ambos roles; cambio de renta solo propietario (se oculta el botón).
   { tab: "inquilinos", ico: "👤", titulo: "Inquilinos", desc: "Alta, salida, cambio de renta e historial de estancias", soloPropietario: false },
   // Depósitos: ambos roles registran/corrigen lo recibido; liquidar y deshacer solo el propietario.
@@ -925,6 +969,107 @@ async function vistaMas() {
           <span class="suave">${m.tab === "respaldo" && estado.recordarRespaldo ? '<span class="etq aviso">Pendiente</span> ' : ""}›</span></button>`).join("")}</div>`
     : '<p class="vacio">Por ahora no hay más módulos para tu rol.</p>');
   $("#contenido").querySelectorAll("[data-mod]").forEach((b) => b.addEventListener("click", () => irA(b.dataset.mod)));
+}
+
+// ---------- 7a-ter. Actividad (solo propietario · Fase 4) ----------
+// La bitácora en frases legibles para validar lo que registran el administrador y el propietario. Solo lectura.
+// Fuentes (NO se lee la tabla bitacora directamente):
+//  · rpc fn_actividad({p_desde, p_hasta, p_usuario, p_tabla, p_limite, p_desplazar}) → fecha, fecha_texto (ya en
+//    hora de México), usuario_id, usuario_nombre, rol, tabla, operacion, descripcion, cuarto, inquilino, eventos y
+//    total_lineas (total con esos filtros, repetido en cada fila). Fechas 'YYYY-MM-DD' de México, ambas incluidas.
+//  · rpc fn_actividad_usuarios() → usuario_id, nombre, rol (para el filtro Usuario).
+// Paginación de 50 en 50 (p_limite fijo; la base acepta 1 a 200): "Cargar más" pide p_desplazar = filas cargadas
+// y las AGREGA. Con 50 filas por página nunca se acerca al límite de 1,000 de la API.
+// La descripción, el cuarto, el inquilino y el nombre del usuario son texto escrito por personas: siempre con esc().
+const ACT_POR_PAGINA = 50;
+// Filtro "Qué": texto que ve el usuario → valor de p_tabla.
+const ACT_TABLAS = [
+  ["pagos", "Pagos y cargos"], ["vigencias", "Condiciones de renta"], ["gastos", "Gastos"], ["inquilinos", "Inquilinos"],
+  ["estancias", "Estancias (entradas y salidas)"], ["cuartos", "Cuartos"], ["edificios", "Edificios"],
+  ["categorias_gasto", "Categorías de gasto"], ["cierres_mes", "Cierres de mes"], ["pronto_pago_aprobados", "Pronto Pago"],
+  ["depositos", "Depósitos"], ["cobranza_seguimiento", "Seguimiento de cobranza"], ["cierres_anio", "Cierres de año"],
+];
+const filtroActividadInicial = () => ({ desde: diasAtrasISO(30), hasta: hoyISO(), usuario: "", tabla: "" });
+
+async function vistaActividad() {
+  // Misma guarda que las demás pantallas del propietario: el administrador no la abre ni llamando irA("actividad")
+  // (la base también lo impide: fn_actividad responde "Solo el propietario puede ver la actividad.").
+  if (estado.rol !== "propietario") {
+    $("#contenido").innerHTML = '<p class="vacio">Esta sección es solo del propietario.</p>';
+    return;
+  }
+  if (!estado.filtroActividad) estado.filtroActividad = filtroActividadInicial();
+  const f = estado.filtroActividad;
+  const { data: us, error: eu } = await conLimite(db.rpc("fn_actividad_usuarios"), "Actividad · usuarios");
+  if (eu) throw eu;
+  estado.usuariosActividad = us || [];
+
+  $("#contenido").innerHTML = `
+    <div class="filtros">
+      <label>Desde <input type="date" id="act-desde" value="${esc(f.desde)}" max="${hoyISO()}"></label>
+      <label>Hasta <input type="date" id="act-hasta" value="${esc(f.hasta)}" max="${hoyISO()}"></label>
+      <label>Usuario <select id="act-usuario"><option value="">Todos</option>${estado.usuariosActividad.map((u) =>
+        `<option value="${esc(u.usuario_id)}" ${u.usuario_id === f.usuario ? "selected" : ""}>${esc(u.nombre || "Sin nombre")}${u.rol ? ` (${esc(u.rol)})` : ""}</option>`).join("")}</select></label>
+      <label>Qué <select id="act-tabla"><option value="">Todo</option>${ACT_TABLAS.map(([v, t]) =>
+        `<option value="${v}" ${v === f.tabla ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+    </div>
+    <div class="acciones"><button class="btn" id="act-limpiar" type="button">Limpiar filtros</button></div>
+    <div class="lista" id="act-lista"><p class="vacio">Cargando…</p></div>
+    <div class="act-pie" id="act-pie"></div>`;
+
+  // Al cambiar un filtro se vuelve a pedir desde el principio (p_desplazar = 0).
+  const cambio = (campo) => (e) => { f[campo] = e.target.value; cargarActividad(true); };
+  $("#act-desde").onchange = cambio("desde");
+  $("#act-hasta").onchange = cambio("hasta");
+  $("#act-usuario").onchange = cambio("usuario");
+  $("#act-tabla").onchange = cambio("tabla");
+  $("#act-limpiar").onclick = () => { estado.filtroActividad = null; irA("actividad"); };
+  await cargarActividad(true);
+}
+
+// Pide una página de actividad. reiniciar = true: filtros nuevos, empieza en 0 y reemplaza la lista;
+// false ("Cargar más"): pide desde las filas ya cargadas y las agrega al final.
+async function cargarActividad(reiniciar) {
+  const lista = $("#act-lista"), pie = $("#act-pie");
+  if (!lista) return; // el usuario ya cambió de pantalla
+  const f = estado.filtroActividad;
+  const marca = (cargarActividad._marca = {}); // descarta respuestas viejas si se cambian filtros rápido
+  const desplazar = reiniciar ? 0 : lista.querySelectorAll("article").length;
+  if (reiniciar) { lista.innerHTML = '<p class="vacio">Cargando…</p>'; pie.innerHTML = ""; }
+  else { const b = $("#act-mas"); if (b) { b.disabled = true; b.textContent = "Cargando…"; } }
+
+  const { data, error } = await conLimite(db.rpc("fn_actividad", {
+    p_desde: f.desde || null, p_hasta: f.hasta || null, p_usuario: f.usuario || null, p_tabla: f.tabla || null,
+    p_limite: ACT_POR_PAGINA, p_desplazar: desplazar,
+  }), "Actividad");
+  if (cargarActividad._marca !== marca || !$("#act-lista")) return;
+  if (error) {
+    // El mensaje de la base se muestra tal cual (por ejemplo "Solo el propietario puede ver la actividad.").
+    if (reiniciar) lista.innerHTML = `<p class="vacio">${esc(error.message || "No se pudo leer la actividad.")}</p>`;
+    else { const b = $("#act-mas"); if (b) { b.disabled = false; b.textContent = "Cargar más"; } }
+    return falla(error);
+  }
+  const filas = data || [];
+  if (reiniciar) lista.innerHTML = "";
+  lista.insertAdjacentHTML("beforeend", filas.map(tarjetaActividad).join(""));
+  const cargadas = lista.querySelectorAll("article").length;
+  const total = filas.length ? Number(filas[0].total_lineas) : (reiniciar ? 0 : cargadas);
+  if (!cargadas) { lista.innerHTML = '<p class="vacio">No hay actividad con esos filtros.</p>'; pie.innerHTML = ""; return; }
+  pie.innerHTML = `<p class="suave">Mostrando ${cargadas.toLocaleString("es-MX")} de ${total.toLocaleString("es-MX")}</p>
+    ${cargadas < total ? '<button class="btn" id="act-mas" type="button">Cargar más</button>' : ""}`;
+  const mas = $("#act-mas");
+  if (mas) mas.onclick = () => cargarActividad(false);
+}
+
+// Una línea de la bitácora: fecha, quién (rol entre paréntesis), la frase y etiquetas de cuarto e inquilino.
+// Las altas de inquilino generan varias líneas seguidas (inquilino, estancia, condiciones, cargo): no se unen.
+function tarjetaActividad(a) {
+  const n = Number(a.eventos);
+  return `<article class="tarjeta">
+    <div class="suave act-quien">${esc(a.fecha_texto)} · ${esc(a.usuario_nombre || "Sin usuario")}${a.rol ? ` (${esc(a.rol)})` : ""}</div>
+    <p class="act-frase">${esc(a.descripcion)}${n > 1 ? ` <span class="suave">(${esc(n)} cambios)</span>` : ""}</p>
+    ${a.cuarto || a.inquilino ? `<div class="act-etqs">${a.cuarto ? `<span class="etq info">${esc(a.cuarto)}</span>` : ""}${a.inquilino ? `<span class="etq aviso">${esc(a.inquilino)}</span>` : ""}</div>` : ""}
+  </article>`;
 }
 
 // ---------- 7a-bis. Mi cuenta (solo propietario) ----------

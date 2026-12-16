@@ -195,3 +195,16 @@ dialog::backdrop { background: rgba(15, 23, 42, .5); }
 table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 td, th { padding: 6px 4px; border-bottom: 1px solid var(--borde); text-align: left; }
 td.num, th.num { text-align: right; }
+
+/* Fase 4 · Bloque "Edificios y pisos" en Cuartos: una fila por edificio y piso; los números se acomodan a la derecha
+   y bajan de renglón en pantallas angostas. */
+.edificios h3 { margin: 0 0 4px; }
+.edif-fila { align-items: center; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid var(--borde); }
+.edificios h3 + .edif-fila { border-top: 0; padding-top: 0; }
+.edif-num { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; font-size: .85rem; }
+
+/* Fase 4 · Actividad (bitácora legible, solo propietario) */
+.act-quien { font-size: .8rem; }
+.act-frase { margin: 4px 0 0; overflow-wrap: anywhere; }
+.act-etqs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.act-pie { text-align: center; margin-top: 12px; }

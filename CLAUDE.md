@@ -149,6 +149,14 @@ Reglas (las aplica la base; muestra sus mensajes con `falla(error)`):
 - **Reenviar desde Pagos:** botón "Enviar recibo" (clase `btn wa`) solo en cargos **pagados de meses no cerrados** (`v_pagos.cerrado = false`). En pendientes y en meses cerrados no aparece.
 - Abre `wa.me` con el ayudante `abrirWhatsApp(telefono_wa, mensaje)` de `app.js` (el mismo de los mensajes de cobro). Si `telefono_wa` es `null`, no abre WhatsApp y avisa que falta un teléfono válido.
 
+### Actividad y edificios (Fase 4 · 4.1 y 4.2 · requiere `11_fase4_actividad_y_edificios.sql`)
+- **Actividad** (menú Más, **solo propietario**; `vistaActividad` en `app.js`, con la misma guarda de rol que las demás pantallas del propietario): la bitácora en frases. **No se lee la tabla `bitacora` directamente.**
+  - `rpc("fn_actividad", {p_desde, p_hasta, p_usuario, p_tabla, p_limite, p_desplazar})` → `fecha, fecha_texto (ya en hora de México), usuario_id, usuario_nombre, rol, tabla, operacion, descripcion, cuarto, inquilino, eventos, total_lineas`. Fechas `YYYY-MM-DD` de México, ambas incluidas. `p_limite` siempre **50**; "Cargar más" pide `p_desplazar` = filas ya cargadas y las agrega. Si la base responde "Solo el propietario…", se muestra tal cual.
+  - `rpc("fn_actividad_usuarios")` → `usuario_id, nombre, rol` para el filtro Usuario.
+  - Filtros: Desde/Hasta (últimos 30 días por omisión), Usuario, Qué (`p_tabla`: pagos, vigencias, gastos, inquilinos, estancias, cuartos, edificios, categorias_gasto, cierres_mes, pronto_pago_aprobados, depositos, cobranza_seguimiento, cierres_anio). Solo lectura. `descripcion`, `cuarto`, `inquilino` y `usuario_nombre` son texto escrito por personas: siempre con `esc()`.
+- **Edificios y pisos** (Cuartos, ambos roles, solo consulta): bloque leído de `from("v_edificios_pisos")` → `edificio, edificio_nombre, piso, piso_nombre, cuartos, ocupados, vacios, por_abrir, abre_el, primer_cuarto, ultimo_cuarto` (en el orden de la vista; "Por abrir" solo si es mayor que 0). `v_vigencia_actual` trae además `edificio, piso, existe_desde`; la lista de cuartos muestra el piso ("PB" / "Piso N"). Sin formularios de alta o edición de edificios ni cuartos (módulo 4.3).
+- El respaldo ya trae la tabla `edificios` (18 tablas). La pantalla Respaldo no enumera tablas a mano: arma el Excel con las claves que devuelve `exportar_respaldo()`.
+
 ### Cierre de año (solo propietario · Fase 3 · requiere `09_cierre_anio.sql`)
 | Uso | Llamada |
 |---|---|

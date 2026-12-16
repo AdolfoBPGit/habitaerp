@@ -388,6 +388,10 @@ window.AYUDA = {
      "texto": "En enero: cerrar el año, confirmar la lista de Pronto Pago del año siguiente y descargar el respaldo anual."
     },
     {
+     "tipo": "li",
+     "texto": "Actividad: aquí ves qué registró cada persona (quién, cuándo y qué)."
+    },
+    {
      "tipo": "aviso",
      "texto": "Los respaldos tienen datos personales. Nunca los subas a GitHub."
     }
