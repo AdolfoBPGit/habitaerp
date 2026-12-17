@@ -146,6 +146,10 @@ window.AYUDA = {
      "texto": "Para reenviarlo después: en Pagos, cada pago cobrado de un mes que aún no está cerrado tiene su botón Enviar recibo. En los meses cerrados ya no aparece."
     },
     {
+     "tipo": "li",
+     "texto": "Adelantar pago: registra la renta del mes siguiente cuando el mes en curso ya está pagado. En enero hace falta confirmar antes el Pronto Pago."
+    },
+    {
      "tipo": "aviso",
      "texto": "Si registraste un pago con un dato equivocado y ya no te deja corregirlo, avisa al propietario. No intentes repetirlo."
     }

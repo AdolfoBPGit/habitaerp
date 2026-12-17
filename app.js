@@ -67,6 +67,8 @@ estado.ayudaQ = "";
 // Todos al cambiar de pantalla y NO se guarda en localStorage (siempre abre en Todos).
 estado.filtroEd = { edificio: "", piso: "" };
 estado.catEd = null; // { edificios: [{codigo, nombre}], pisos: {A: [{piso, nombre}]} } · se lee una vez por sesión
+// Adelantar pago (Fase 4 · 4.7): texto del buscador por cuarto o nombre.
+estado.adelQ = "";
 
 // ---------- 2. Utilidades ----------
 // esc(): convierte caracteres especiales a texto seguro. SE USA EN TODO dato que viene de la base
@@ -102,6 +104,10 @@ function diasAtrasISO(n) {
 }
 // 'YYYY-MM-DD' → '1 de junio de 2027' (texto largo; se corta a mano por la zona horaria).
 function fechaLarga(f) { if (!f) return "—"; const [y, m, d] = String(f).split("-"); return `${+d} de ${MESES_LARGOS[+m - 1]} de ${y}`; }
+// 'YYYY-MM-01' → 'enero de 2027' (mes con "de"; solo texto, sin parsear la fecha).
+function mesDe(f) { const [y, m] = String(f).split("-"); return `${MESES_LARGOS[+m - 1]} de ${y}`; }
+// 'YYYY-MM-DD' → '16/12/2026' (para la confirmación del pago adelantado).
+function fechaNumerica(f) { const [y, m, d] = String(f).split("-"); return `${d}/${m}/${y}`; }
 
 // <input type="month"> usa 'YYYY-MM'; la base guarda los periodos como 'YYYY-MM-01'.
 const aMes = (iso) => (iso ? String(iso).slice(0, 7) : "");
@@ -424,14 +430,15 @@ document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("cli
 // Cambia de pestaña y carga su contenido. Cualquier error de consulta se muestra como aviso rojo.
 // Los módulos de la Fase 2 (Gastos, …) se abren desde "Más"; mientras están abiertos se resalta "Más".
 function irA(tab) {
-  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio, ayuda: vistaAyuda, cuenta: vistaCuenta, actividad: vistaActividad, gestioncuartos: vistaGestionCuartos };
+  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio, ayuda: vistaAyuda, cuenta: vistaCuenta, actividad: vistaActividad, gestioncuartos: vistaGestionCuartos, adelantos: vistaAdelantos };
   if (!vistas[tab]) tab = "cobranza"; // ruta antigua o desconocida (p. ej. "revision")
   // Al cambiar de pantalla el filtro por edificio y piso regresa a "Todos" (recargar la misma pantalla lo conserva).
   if (tab !== estado.tab) estado.filtroEd = { edificio: "", piso: "" };
   estado.tab = tab;
   const PRINCIPALES = ["cobranza", "pagos", "cuartos"];
   // Administrar cuartos se abre desde Cuartos: deja marcada esa pestaña.
-  const marcada = PRINCIPALES.includes(tab) ? tab : tab === "gestioncuartos" ? "cuartos" : "mas";
+  // Adelantar pago (4.7) es parte de Pagos: deja marcada esa pestaña.
+  const marcada = PRINCIPALES.includes(tab) ? tab : tab === "gestioncuartos" ? "cuartos" : tab === "adelantos" ? "pagos" : "mas";
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("activa", b.dataset.tab === marcada));
   $("#contenido").innerHTML = '<p class="vacio">Cargando…</p>';
   vistas[tab]().catch(falla);
@@ -970,6 +977,7 @@ async function vistaPagos() {
 
   $("#contenido").innerHTML = `
     ${filtroEdHTML(cat)}
+    <div class="acciones" style="margin-top:0"><button class="btn" id="ir-adelantos" type="button">⏩ Adelantar pago</button></div>
     <div class="filtros filtros-mes">
       <label>Mes <select id="f-periodo">${lista.map((p) => `<option value="${p}" ${p === per ? "selected" : ""}>${mesCompleto(p)}</option>`).join("")}</select></label>
       <label>Buscar <input id="f-cuarto" placeholder="Cuarto o nombre" value="${esc(estado.filtroPagos.cuarto)}"></label>
@@ -994,6 +1002,7 @@ async function vistaPagos() {
     }).join("") || '<p class="vacio">Sin registros.</p>'}</div>`;
 
   activarFiltroEd("pagos");
+  $("#ir-adelantos").onclick = () => irA("adelantos");
   $("#f-periodo").onchange = (e) => { estado.filtroPagos.periodo = e.target.value; irA("pagos"); };
   $("#f-cuarto").oninput = (e) => {
     estado.filtroPagos.cuarto = e.target.value;
@@ -1008,6 +1017,124 @@ async function vistaPagos() {
   // Reenviar el recibo por WhatsApp: solo en cargos pagados de meses NO cerrados (v_pagos.cerrado = false).
   // La base vuelve a validar que el cargo esté pagado.
   $("#contenido").querySelectorAll("[data-rec]").forEach((b) => b.addEventListener("click", () => enviarRecibo(Number(b.dataset.rec), b)));
+}
+
+// ---------- 6a-bis. Adelantar pago (Fase 4 · 4.7 · propietario y administrador) ----------
+// Registrar la renta del MES SIGUIENTE (solo uno por delante) de un inquilino cuyo mes en curso ya está pagado.
+// Fuentes (requiere 15_fase4_pagos_adelantados.sql):
+//  · v_pagos_adelantables: una fila por inquilino actual con cuarto, edificio, piso, inquilino, telefono,
+//    estancia_id, periodo (día 1 del mes siguiente), renta (de ese mes; null sin vigencia), mes_actual_pagado,
+//    ya_adelantado, fecha_pago, pago_id, puede y motivo (texto en español cuando puede = false).
+//  · rpc registrar_pago_adelantado({p_cuarto, p_fecha, p_metodo, p_estancia_id}) → la fila de pagos ya guardada
+//    (id, total, fecha_pago, metodo). Crea el cargo del mes siguiente si no existía, recargo $0 y, si es el mes del
+//    descuento y el propietario ya confirmó el Pronto Pago, aplica el descuento.
+// La app NO decide nada: el mes, si se puede y por qué no vienen de la vista; el importe final lo devuelve la base.
+// El adelanto queda como pagado del mes siguiente: no cambia Cobranza, Pagos ni métricas del mes en curso.
+async function vistaAdelantos() {
+  const cat = await catalogoEdificios();
+  // Filtro por edificio y piso (4.5) en la consulta; orden por cuarto (y estancia, por si hay dos inquilinos).
+  const { data, error } = await conLimite(aplicarFiltroEd(db.from("v_pagos_adelantables").select("*"))
+    .order("cuarto").order("estancia_id"), "Adelantar pago");
+  if (error) throw error;
+  const filas = data || [];
+  const periodo = filas.find((f) => f.periodo)?.periodo;
+  // Resumen con las filas del filtro de edificio/piso (sin contar el buscador).
+  const pueden = filas.filter((f) => f.puede).length, yaAdel = filas.filter((f) => f.ya_adelantado).length;
+  const qq = estado.adelQ.trim().toLowerCase();
+  const lista = filas.filter((f) => !qq || String(f.cuarto).toLowerCase().includes(qq) || String(f.inquilino || "").toLowerCase().includes(qq));
+  // Un cuarto con dos filas (dos inquilinos este mes): la base pide p_estancia_id para saber cuál.
+  const porCuarto = {};
+  filas.forEach((f) => { porCuarto[f.cuarto] = (porCuarto[f.cuarto] || 0) + 1; });
+  const clave = (f) => `${f.cuarto}|${f.estancia_id}`;
+
+  // Agrupado por edificio y piso (en el orden de cuartos que ya trae la consulta).
+  const grupos = [];
+  lista.forEach((f) => {
+    const k = `${f.edificio ?? ""}|${f.piso ?? ""}`;
+    let g = grupos.find((x) => x.k === k);
+    if (!g) grupos.push((g = { k, edificio: f.edificio, piso: f.piso, filas: [] }));
+    g.filas.push(f);
+  });
+  grupos.sort((a, b) => String(a.edificio ?? "").localeCompare(String(b.edificio ?? "")) || Number(a.piso ?? 0) - Number(b.piso ?? 0));
+  const nombreEd = (e) => cat.edificios.find((x) => x.codigo === e)?.nombre || "Edificio " + (e ?? "—");
+  // Ya adelantado: etiqueta verde junto al monto. Sin botón y sin adelanto: el motivo de la base en su propia línea.
+  const pagadoEl = (f) => f.ya_adelantado ? `<span class="etq ok">Pagado el ${fechaCorta(f.fecha_pago)}</span>` : "";
+  const motivo = (f) => !f.ya_adelantado && !f.puede ? `<p style="margin:6px 0 0"><span class="etq gris">${esc(f.motivo || "No disponible")}</span></p>` : "";
+
+  $("#contenido").innerHTML = `
+    ${filtroEdHTML(cat)}
+    <h2 style="margin:0 0 4px">${periodo ? "Pago adelantado de " + mesDe(periodo) : "Pago adelantado del mes siguiente"}</h2>
+    <p class="suave" style="margin:0 0 10px">Solo un mes por delante y solo si el mes en curso ya está pagado.</p>
+    <p class="suave"><b>${pueden}</b> pueden adelantar · <b>${yaAdel}</b> ya adelantaron</p>
+    <label>Buscar <input id="ad-q" placeholder="Cuarto o nombre" value="${esc(estado.adelQ)}"></label>
+    ${grupos.length ? grupos.map((g) => `
+      <h3 class="gc-grupo">${esc(nombreEd(g.edificio))} · ${g.piso == null ? "—" : Number(g.piso) === 0 ? "Planta baja" : "Piso " + esc(g.piso)}</h3>
+      <div class="lista">${g.filas.map((f) => `
+        <article class="tarjeta">
+          <div class="fila"><div><strong>${esc(f.cuarto)}</strong> · ${esc(f.inquilino)}<br>
+            <span class="suave">${mesCompleto(f.periodo)}${porCuarto[f.cuarto] > 1 ? " · Dos inquilinos este mes" : ""}</span></div>
+            <div style="text-align:right"><div class="monto">${f.renta != null ? dinero(f.renta) : "—"}</div>${pagadoEl(f)}</div></div>
+          ${motivo(f)}
+          ${f.puede ? `<div class="acciones"><button class="btn primario" data-adel="${esc(clave(f))}" type="button">Registrar pago adelantado</button></div>` : ""}
+        </article>`).join("")}</div>`).join("")
+      : `<p class="vacio">${filas.length ? "Sin resultados con esta búsqueda." : "No hay inquilinos vigentes con este filtro."}</p>`}`;
+
+  activarFiltroEd("adelantos");
+  $("#ad-q").oninput = (e) => {
+    estado.adelQ = e.target.value;
+    clearTimeout(vistaAdelantos._t);
+    vistaAdelantos._t = setTimeout(() => irA("adelantos"), 350);
+  };
+  $("#contenido").querySelectorAll("[data-adel]").forEach((b) => b.addEventListener("click", () => {
+    const f = filas.find((x) => clave(x) === b.dataset.adel);
+    if (f) modalAdelanto(f, porCuarto[f.cuarto] > 1);
+  }));
+}
+
+// Hoja "Registrar pago adelantado". f = fila de v_pagos_adelantables; dosFilas = el cuarto trae dos inquilinos (se
+// manda p_estancia_id). La fecha va de hoy − 31 días a hoy (la base lo vuelve a revisar). Si la base responde con
+// error, la hoja se queda abierta con su mensaje tal cual. Al guardar: aviso, recarga de la lista y el MISMO panel de
+// recibo por WhatsApp del pago normal (panelPagoRegistrado), con el id del pago devuelto.
+function modalAdelanto(f, dosFilas) {
+  const m = $("#modal");
+  const porDefecto = estado.metodos.find((n) => sinAcentos(n).trim() === "transferencia") ?? estado.metodos[0];
+  const opciones = estado.metodos.map((n) => `<option ${n === porDefecto ? "selected" : ""}>${esc(n)}</option>`).join("");
+  // Nota de Pronto Pago solo como aviso (enero es el mes del descuento); la base decide si aplica.
+  const esEnero = String(f.periodo).slice(5, 7) === "01";
+  m.innerHTML = `<form method="dialog" id="form-adel">
+    <h2>Registrar pago adelantado</h2>
+    <p class="suave">${esc(f.cuarto)} · ${esc(f.inquilino)} · ${mesCompleto(f.periodo)}</p>
+    <div class="tarjeta" style="margin-top:10px">
+      <div class="fila"><span>Renta de ${mesDe(f.periodo)}</span><b>${f.renta != null ? dinero(f.renta) : "—"}</b></div>
+      <p class="suave" style="margin-top:6px">Sin recargo: se paga antes de que empiece el mes.</p>
+      ${esEnero ? '<p class="suave" style="margin-top:6px"><span class="etq info">Pronto Pago</span> Si tiene Pronto Pago confirmado, el descuento se aplica al registrar.</p>' : ""}</div>
+    <label>Fecha de pago <input type="date" id="ad-fecha" value="${hoyISO()}" min="${diasAtrasISO(31)}" max="${hoyISO()}" required></label>
+    <label>Método <select id="ad-metodo">${opciones}</select></label>
+    <p class="error" id="ad-error" role="alert"></p>
+    <div class="acciones">
+      <button class="btn primario" id="ad-ok" type="submit">Guardar pago</button>
+      <button class="btn" type="button" id="ad-cancel">Cancelar</button></div>
+  </form>`;
+  m.showModal();
+  $("#ad-cancel").onclick = () => m.close();
+  $("#form-adel").onsubmit = async (e) => {
+    e.preventDefault();
+    const err = $("#ad-error"), ok = $("#ad-ok");
+    err.textContent = "";
+    const fecha = $("#ad-fecha").value, metodo = $("#ad-metodo").value;
+    if (!fecha) { err.textContent = "La fecha de pago es obligatoria."; return; }
+    if (!confirm(`Vas a registrar el pago de ${mesDe(f.periodo)} de ${f.cuarto} · ${f.inquilino} · ${f.renta != null ? dinero(f.renta) : "—"} · ${fechaNumerica(fecha)} · ${metodo}. ¿Confirmas?`)) return;
+    ok.disabled = true; // evita doble clic = doble registro
+    const args = { p_cuarto: f.cuarto, p_fecha: fecha, p_metodo: metodo };
+    if (dosFilas) args.p_estancia_id = f.estancia_id;
+    const { data: pago, error } = await db.rpc("registrar_pago_adelantado", args);
+    ok.disabled = false;
+    if (error) { err.textContent = error.message || "No se pudo registrar el pago."; return; } // la hoja se queda abierta
+    aviso("Pago adelantado registrado");
+    irA(estado.tab); // la lista se recarga detrás del panel
+    // Mismo panel y recibo que el pago normal: total, fecha y método salen de la fila que devolvió la base.
+    panelPagoRegistrado({ cuarto: f.cuarto, inquilino: f.inquilino, periodo: f.periodo, total_a_cobrar: f.renta, pago_id: pago?.id }, pago);
+  };
 }
 
 // ---------- 6b. Cuartos e inquilinos ----------
@@ -1704,6 +1831,8 @@ const MODULOS = [
   { tab: "actividad", ico: "🕒", titulo: "Actividad", desc: "Qué registró cada persona: quién, cuándo y qué", soloPropietario: true },
   // Inquilinos: alta, salida y edición para ambos roles; cambio de renta solo propietario (se oculta el botón).
   { tab: "inquilinos", ico: "👤", titulo: "Inquilinos", desc: "Alta, salida, cambio de renta e historial de estancias", soloPropietario: false },
+  // Adelantar pago (4.7): ambos roles. También se abre con el botón "Adelantar pago" de la pestaña Pagos.
+  { tab: "adelantos", ico: "⏩", titulo: "Adelantar pago", desc: "Cobrar la renta del mes siguiente si el mes en curso ya está pagado", soloPropietario: false },
   // Depósitos: ambos roles registran/corrigen lo recibido; liquidar y deshacer solo el propietario.
   { tab: "depositos", ico: "🔐", titulo: "Depósitos", desc: "Depósitos en guarda, pendientes de liquidar y liquidaciones", soloPropietario: false },
   // Resumen y cierre de año: solo propietario.
