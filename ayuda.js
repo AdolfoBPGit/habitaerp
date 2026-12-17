@@ -29,6 +29,10 @@ window.AYUDA = {
      "texto": "Cuando haya una versión nueva, abre la app dos veces para que se actualice."
     },
     {
+     "tipo": "li",
+     "texto": "Filtro por edificio y piso: arriba de Cobranza, Pagos, Cuartos, Inquilinos, Depósitos y Gráficas puedes elegir un edificio y un piso (en Gastos y Medidores, solo edificio). Siempre empieza en Todos y vuelve a Todos al cambiar de pantalla; Quitar filtro regresa a Todos."
+    },
+    {
      "tipo": "aviso",
      "texto": "Los mensajes de error están en español y dicen qué pasó. Léelos antes de volver a intentar."
     }

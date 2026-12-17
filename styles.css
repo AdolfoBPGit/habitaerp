@@ -222,3 +222,11 @@ label.casilla input { width: 22px; height: 22px; margin: 0; flex: none; }
 label.ga-cuarto { border-bottom: 1px solid var(--borde); align-items: flex-start; padding: 6px 0; }
 label.ga-cuarto input { margin-top: 2px; }
 .ga-piso .btn.texto, #gc-quitar-sin { min-height: 44px; } /* botones de texto con el alto mínimo de 44 px */
+
+/* Fase 4 · 4.5 Filtro por edificio y piso: selectores arriba de la pantalla, etiqueta del filtro activo con su
+   botón "Quitar filtro" (44 px) y la nota de gastos generales. */
+.filtro-ed { margin-bottom: 12px; }
+.filtro-activo { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 8px 0 0; }
+.filtro-activo .etq { font-size: .85rem; padding: 3px 10px; }
+#fe-quitar { min-height: 44px; }
+.nota-ed { margin: 0 0 12px; }

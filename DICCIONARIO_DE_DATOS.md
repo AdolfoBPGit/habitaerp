@@ -9,7 +9,7 @@ Todas las tablas están en el esquema `public`. Las mismas descripciones están 
 | [`app_config`](#app_config) | Configuración general de una sola fila (siempre id = 1). | Configuración → PrimerPeriodo |
 | [`metodos_pago`](#metodos_pago) | Catálogo de métodos de pago permitidos. | Configuración → columna Métodos de Pago |
 | [`medidores`](#medidores) | Medidores de luz. Cada medidor alimenta un grupo de 5 cuartos. | Configuración → tabla de medidores (columnas D:G) |
-| [`cuartos`](#cuartos) | Inventario de cuartos del inmueble (20 cuartos en 2 edificios). | Inquilinos → columna Cuarto |
+| [`cuartos`](#cuartos) | Inventario de cuartos del inmueble, por edificio y piso (el total sale de `v_edificios_pisos`). | Inquilinos → columna Cuarto |
 | [`inquilinos`](#inquilinos) | Personas que rentan (o rentaron) un cuarto. Una fila por persona. | Inquilinos → Nombre, Teléfono |
 | [`estancias`](#estancias) | Estancia de un inquilino en un cuarto: desde que llega hasta que se va. Guarda depósito y antigüedad. | Inquilinos → Fecha Inicio, Depósito, Pronto Pago antes del ERP; Vigencias → Inicio Estancia |
 | [`vigencias`](#vigencias) | Condiciones económicas de un cuarto durante un periodo (renta, refrigerador, internet). Una fila por cada cambio. Las vigencias cerradas no se editan. | Hoja Vigencias |
@@ -54,21 +54,21 @@ Medidores de luz. Cada medidor alimenta un grupo de 5 cuartos.
 | Columna | Tipo de dato | ¿Obligatoria? | Valor por defecto | Restricciones | Descripción | Equivalente en el Excel |
 |---|---|---|---|---|---|---|
 | `codigo` | `text` | Sí | — | primary key | Etiqueta del medidor tal como la usas (por ejemplo '645 (Rvp)'). | Configuración → Medidor / Grupo |
-| `edificio` | `text` | Sí | — | check (edificio in ('A','B')) | Edificio donde está el medidor (A o B). | Configuración → Edificio |
+| `edificio` | `text` | Sí | — | references public.edificios (codigo) (desde `13_fase4_medidores.sql`) | Edificio donde está el medidor (debe existir en edificios). | Configuración → Edificio |
 | `cuarto_desde` | `text` | Sí | — | — | Primer cuarto del grupo que alimenta (por ejemplo A01). | Configuración → Cuarto Desde |
 | `cuarto_hasta` | `text` | Sí | — | — | Último cuarto del grupo que alimenta (por ejemplo A05). | Configuración → Cuarto Hasta |
 
 ## cuartos
 
-Inventario de cuartos del inmueble (20 cuartos en 2 edificios).
+Inventario de cuartos del inmueble, por edificio y piso. El total de cuartos sale de `v_edificios_pisos` (o de `v_vigencia_actual`); no es un número fijo.
 
 - **Acceso:** Lectura: propietario y administrador · Escritura: propietario
 - **Equivale en el Excel a:** Inquilinos → columna Cuarto
 
 | Columna | Tipo de dato | ¿Obligatoria? | Valor por defecto | Restricciones | Descripción | Equivalente en el Excel |
 |---|---|---|---|---|---|---|
-| `codigo` | `text` | Sí | — | primary key check (codigo ~ '^[A-Z][0-9]{2}$') | Código del cuarto: letra del edificio + 2 dígitos (A01 … B10). | Inquilinos → Cuarto |
-| `edificio` | `text` | Calculada | — | — | Edificio (A o B). Se calcula solo con la primera letra del código. | Calculado en Graficas / Pagos ("A*", "B*") |
+| `codigo` | `text` | Sí | — | primary key check (codigo ~ '^[A-Z][0-9]{2}$') | Código del cuarto: letra del edificio + 2 dígitos (por ejemplo A01). No lleva el piso. | Inquilinos → Cuarto |
+| `edificio` | `text` | Calculada | — | references public.edificios (codigo) (desde `11_fase4_actividad_y_edificios.sql`) | Letra del edificio (A, B, C …). Se calcula solo con la primera letra del código. | Calculado en Graficas / Pagos ("A*", "B*") |
 | `medidor` | `text` | No | — | references public.medidores (codigo) | Medidor de luz que alimenta el cuarto. | Inquilinos → Medidor |
 | `activo` | `boolean` | Sí | true | — | false si el cuarto sale del inventario. No es lo mismo que vacío: la ocupación sale de las vigencias. | — |
 | `notas` | `text` | No | — | — | Notas libres sobre el cuarto. | — |

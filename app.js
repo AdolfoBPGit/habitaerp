@@ -16,6 +16,7 @@
      2. Utilidades             5. Registrar pago
      3. Sesión y navegación    6. Pagos · Cuartos · Administrar cuartos y medidores (Fase 4, solo propietario)
         (3b. Verificación en dos pasos del propietario)
+        (3c. Filtro por edificio y piso · Fase 4)
                                7. Menú "Más" · Gastos · Consumo · Cierre de mes · Pronto Pago
                                   · Inquilinos y estancias · Gráficas · Respaldo (Fase 2)
                                   · Actividad (Fase 4, solo propietario) · Mi cuenta
@@ -37,7 +38,7 @@ const MXN = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN",
 const estado = { rol: null, tab: "cobranza", metodos: [], filtroPagos: { periodo: "", cuarto: "" }, busquedaCuartos: "" };
 // Gastos (solo propietario): filtro por mes cubierto y categoría, y catálogos que se cargan una sola vez.
 estado.filtroGastos = { mes: null, categoria: "" };
-estado.catGastos = null; // { categorias: [{nombre, tipo}], medidores: [{codigo, edificio}], cuartos: [codigo] }
+estado.catGastos = null; // { categorias: [{nombre, tipo}], medidores: [{codigo, edificio}], cuartos: [{codigo, edificio, piso}] }
 // Consumo (solo propietario): categoría elegida en el selector.
 estado.filtroConsumo = { categoria: "Luz" };
 // Pronto Pago: año del descuento elegido (null = el que decide la base: el próximo enero).
@@ -47,6 +48,7 @@ estado.ppAnioDef = null; // año que la base evalúa por omisión (se guarda la 
 estado.inq = { vista: "cuartos", filtro: "Vigente", q: "" };
 // Gráficas: definiciones de las gráficas en pantalla (se vuelven a dibujar al cambiar el ancho).
 estado.graficas = [];
+estado.graficasCab = ""; // filtro por edificio y nota que van arriba de las gráficas (4.5)
 // Actividad (solo propietario): filtros (null = valores por omisión: últimos 30 días) y usuarios para el filtro.
 estado.filtroActividad = null;
 estado.usuariosActividad = null;
@@ -61,6 +63,10 @@ estado.dep = { filtro: "pendientes", q: "" };
 estado.anioRes = null;
 // Ayuda: texto del buscador.
 estado.ayudaQ = "";
+// Filtro por edificio y piso (Fase 4 · 4.5): "" = Todos. Vale solo para la pantalla abierta: irA lo regresa a
+// Todos al cambiar de pantalla y NO se guarda en localStorage (siempre abre en Todos).
+estado.filtroEd = { edificio: "", piso: "" };
+estado.catEd = null; // { edificios: [{codigo, nombre}], pisos: {A: [{piso, nombre}]} } · se lee una vez por sesión
 
 // ---------- 2. Utilidades ----------
 // esc(): convierte caracteres especiales a texto seguro. SE USA EN TODO dato que viene de la base
@@ -420,6 +426,8 @@ document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("cli
 function irA(tab) {
   const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio, ayuda: vistaAyuda, cuenta: vistaCuenta, actividad: vistaActividad, gestioncuartos: vistaGestionCuartos };
   if (!vistas[tab]) tab = "cobranza"; // ruta antigua o desconocida (p. ej. "revision")
+  // Al cambiar de pantalla el filtro por edificio y piso regresa a "Todos" (recargar la misma pantalla lo conserva).
+  if (tab !== estado.tab) estado.filtroEd = { edificio: "", piso: "" };
   estado.tab = tab;
   const PRINCIPALES = ["cobranza", "pagos", "cuartos"];
   // Administrar cuartos se abre desde Cuartos: deja marcada esa pestaña.
@@ -427,6 +435,125 @@ function irA(tab) {
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("activa", b.dataset.tab === marcada));
   $("#contenido").innerHTML = '<p class="vacio">Cargando…</p>';
   vistas[tab]().catch(falla);
+}
+
+// ---------- 3c. Filtro por edificio y piso (Fase 4 · 4.5) ----------
+// Un solo componente para todas las pantallas: selector "Edificio" (Todos + edificios activos con cuartos) y
+// selector "Piso" (Todos + pisos del edificio elegido). Fuentes: tabla edificios (codigo, nombre, activo) y
+// v_edificios_pisos (una fila por edificio y piso; solo se ofrecen los pisos con cuartos que ya existen: un
+// piso "Por abrir" no aparece). Reglas:
+//  · Siempre abre en Todos; cambiar de edificio regresa el piso a Todos; no se recuerda la última elección.
+//  · Se oculta si solo hay un edificio con un piso (o un edificio, en las pantallas que filtran solo por edificio).
+//  · El filtro se aplica EN LA CONSULTA (.eq("edificio") / .eq("piso")) con aplicarFiltroEd: nunca se recorta
+//    una lista ya descargada. Sin filtro, las consultas son exactamente las de antes.
+async function catalogoEdificios() {
+  if (estado.catEd) return estado.catEd;
+  const [ed, ep] = await Promise.all([
+    conLimite(db.from("edificios").select("codigo,nombre,activo").order("codigo"), "Filtro · edificios"),
+    conLimite(db.from("v_edificios_pisos").select("edificio,edificio_nombre,piso,piso_nombre,cuartos"), "Filtro · pisos"),
+  ]);
+  // Si falla (p. ej. falta la vista), la pantalla sigue sin filtro: el error queda en la consola y no se guarda.
+  if (ed.error || ep.error) { console.error("Filtro por edificio:", ed.error || ep.error); return { edificios: [], pisos: {} }; }
+  const pisos = {};
+  (ep.data || []).filter((p) => Number(p.cuartos) > 0).forEach((p) => {
+    (pisos[p.edificio] = pisos[p.edificio] || []).push({ piso: Number(p.piso), nombre: p.piso_nombre });
+  });
+  Object.values(pisos).forEach((l) => l.sort((a, b) => a.piso - b.piso));
+  // Edificios activos que ya tienen cuartos (un edificio sin cuartos abiertos no tiene nada que filtrar).
+  const edificios = (ed.data || []).filter((e) => e.activo !== false && pisos[e.codigo])
+    .map((e) => ({ codigo: e.codigo, nombre: e.nombre || "Edificio " + e.codigo }));
+  estado.catEd = { edificios, pisos };
+  return estado.catEd;
+}
+
+// ¿Hay un filtro activo? soloEdificio = pantallas que no filtran por piso (Gastos, Medidores).
+const hayFiltroEd = (soloEdificio = false) => !!estado.filtroEd.edificio || (!soloEdificio && estado.filtroEd.piso !== "");
+
+// Agrega a una consulta de Supabase los filtros elegidos (columnas edificio y piso de la vista o tabla).
+function aplicarFiltroEd(q, { soloEdificio = false } = {}) {
+  const f = estado.filtroEd;
+  if (f.edificio) q = q.eq("edificio", f.edificio);
+  if (!soloEdificio && f.piso !== "") q = q.eq("piso", Number(f.piso));
+  return q;
+}
+
+// Texto del filtro activo: "Edificio A · Piso 1" (nombres de la base, siempre escapados).
+function textoFiltroEd(cat, soloEdificio = false) {
+  const f = estado.filtroEd;
+  const e = cat.edificios.find((x) => x.codigo === f.edificio);
+  const p = !soloEdificio && f.piso !== "" ? (cat.pisos[f.edificio] || []).find((x) => String(x.piso) === String(f.piso)) : null;
+  return [e ? esc(e.nombre) : "", p ? esc(p.nombre) : ""].filter(Boolean).join(" · ");
+}
+
+// HTML del componente (vacío si no hay nada que elegir). Llamar antes con await catalogoEdificios().
+function filtroEdHTML(cat, { soloEdificio = false } = {}) {
+  const f = estado.filtroEd;
+  const pisosEd = f.edificio ? cat.pisos[f.edificio] || [] : [];
+  const unPiso = cat.edificios.length === 1 && (cat.pisos[cat.edificios[0].codigo] || []).length <= 1;
+  if (!cat.edificios.length || (soloEdificio ? cat.edificios.length <= 1 : unPiso)) return "";
+  return `<div class="filtro-ed">
+    <div class="filtros">
+      <label>Edificio <select id="fe-edificio"><option value="">Todos</option>
+        ${cat.edificios.map((e) => `<option value="${esc(e.codigo)}" ${e.codigo === f.edificio ? "selected" : ""}>${esc(e.nombre)}</option>`).join("")}</select></label>
+      ${soloEdificio ? "" : `<label>Piso <select id="fe-piso" ${f.edificio ? "" : "disabled"}><option value="">Todos</option>
+        ${pisosEd.map((p) => `<option value="${esc(p.piso)}" ${String(p.piso) === String(f.piso) ? "selected" : ""}>${esc(p.nombre)}</option>`).join("")}</select></label>`}
+    </div>
+    ${hayFiltroEd(soloEdificio) ? `<p class="filtro-activo"><span class="etq info">Filtro: ${textoFiltroEd(cat, soloEdificio)}</span>
+      <button class="btn texto" id="fe-quitar" type="button">Quitar filtro</button></p>` : ""}
+  </div>`;
+}
+
+// Eventos del componente: cualquier cambio vuelve a cargar la pantalla (tab) con el filtro nuevo.
+function activarFiltroEd(tab) {
+  const se = $("#fe-edificio"), sp = $("#fe-piso"), qf = $("#fe-quitar");
+  if (se) se.onchange = () => { estado.filtroEd = { edificio: se.value, piso: "" }; irA(tab); }; // nuevo edificio → piso Todos
+  if (sp) sp.onchange = () => { estado.filtroEd.piso = sp.value; irA(tab); };
+  if (qf) qf.onclick = () => { estado.filtroEd = { edificio: "", piso: "" }; irA(tab); };
+}
+
+// Medidores de un <select> agrupados por edificio (<optgroup>), en el orden de la tabla. Medidores sin edificio
+// van en un grupo "Sin edificio". Si todos son de un mismo edificio no se agrupa.
+function opcionesMedidoresAgrupadas(medidores, valor) {
+  const opcion = (m) => `<option value="${esc(m.codigo)}" ${m.codigo === valor ? "selected" : ""}>${esc(m.codigo)}</option>`;
+  const eds = [...new Set(medidores.map((m) => m.edificio ?? ""))].sort((a, b) => String(a).localeCompare(String(b)) || (a === "" ? 1 : -1));
+  if (eds.length <= 1) return medidores.map(opcion).join("");
+  return eds.map((e) => `<optgroup label="${esc(e ? "Edificio " + e : "Sin edificio")}">${medidores.filter((m) => (m.edificio ?? "") === e).map(opcion).join("")}</optgroup>`).join("");
+}
+
+// Suma las filas elegidas de v_resumen_cobranza_ed o v_metricas_mensuales_ed (un mes, varios edificios/pisos) y
+// recalcula los porcentajes CON LAS SUMAS, nunca promediando porcentajes:
+//   cobranza % = cobrada / facturada · ocupación % = ocupados / totales
+//   puntualidad % = puntuales / cobrados · días promedio = suma_dias_pago / cobrados.
+// Sin filas devuelve null (igual que cuando v_resumen_cobranza no trae el mes).
+const CAMPOS_SUMA_ED = ["renta_facturada", "renta_cobrada", "recargos_cobrados", "por_vencer", "vencido", "cuartos_facturados",
+  "cuartos_cobrados", "cuartos_puntuales", "suma_dias_pago", "cuartos_totales", "cuartos_ocupados"];
+function sumarResumenEd(filas) {
+  if (!filas.length) return null;
+  const t = {};
+  CAMPOS_SUMA_ED.forEach((k) => { t[k] = filas.reduce((a, f) => a + Number(f[k] || 0), 0); });
+  const div = (a, b) => (b > 0 ? a / b : null);
+  t.pct_cobranza = div(t.renta_cobrada, t.renta_facturada);
+  t.ocupacion_pct = div(t.cuartos_ocupados, t.cuartos_totales);
+  t.pct_puntualidad = div(t.cuartos_puntuales, t.cuartos_cobrados);
+  t.dias_promedio_pago = div(t.suma_dias_pago, t.cuartos_cobrados);
+  return t;
+}
+
+// Lista de cuartos de un <select> agrupada por edificio y piso (<optgroup>). lista = filas con cuarto/codigo,
+// edificio y piso (de v_vigencia_actual o cuartos); etiqueta(x) = texto de cada opción YA escapado.
+function opcionesCuartosAgrupadas(lista, { valor, etiqueta, codigo = (x) => x.cuarto ?? x.codigo } = {}) {
+  const grupos = [];
+  lista.forEach((x) => {
+    const clave = `${x.edificio ?? ""}|${x.piso ?? ""}`;
+    let g = grupos.find((y) => y.clave === clave);
+    if (!g) grupos.push((g = { clave, edificio: x.edificio, piso: x.piso, filas: [] }));
+    g.filas.push(x);
+  });
+  grupos.sort((a, b) => String(a.edificio ?? "").localeCompare(String(b.edificio ?? "")) || Number(a.piso ?? 0) - Number(b.piso ?? 0));
+  const opcion = (x) => { const c = codigo(x); return `<option value="${esc(c)}" ${c === valor ? "selected" : ""}>${etiqueta ? etiqueta(x) : esc(c)}</option>`; };
+  // Sin edificio/piso (vista anterior a la Fase 4): lista simple, como antes.
+  if (grupos.length === 1 && grupos[0].edificio == null) return grupos[0].filas.map(opcion).join("");
+  return grupos.map((g) => `<optgroup label="${esc(`Edificio ${g.edificio ?? "—"} · ${g.piso == null ? "—" : Number(g.piso) === 0 ? "Planta baja" : "Piso " + g.piso}`)}">${g.filas.map(opcion).join("")}</optgroup>`).join("");
 }
 
 // ---------- 4. Cobranza del día (con seguimiento · Fase 3) ----------
@@ -439,19 +566,55 @@ function irA(tab) {
 //  · v_resumen_cobranza: % de cobranza del mes.
 // Estados: "En gracia" y "Vencido" (cuando empieza el recargo semanal). El seguimiento se anota sobre el
 // CARGO (pago_id): en un relevo hay dos cargos del mismo cuarto y mes, cada uno con su historial.
+//
+// Filtro por edificio y piso (4.5): v_seguimiento_cobranza se creó con "c.*" de v_cobranza ANTES de que
+// v_cobranza tuviera edificio y piso, así que no trae esas columnas. Por eso, con filtro, la consulta pide solo
+// los cuartos del edificio/piso elegido (.in("cuarto", …), con la lista de la tabla cuartos, que incluye los
+// inactivos por si queda un cargo viejo). Las tarjetas, con filtro, salen de:
+//  · las filas filtradas (mismas definiciones que v_seguimiento_resumen: Vencido, requiere_seguimiento,
+//    promesa_vencida, promesa ≥ hoy), y
+//  · v_resumen_cobranza_ed del mes, sumando sus filas; el % = cobrada / facturada de esas sumas.
+// Sin filtro todo es exactamente lo de antes (v_seguimiento_resumen y v_resumen_cobranza).
 async function vistaCobranza() {
+  const cat = await catalogoEdificios();
+  const conFiltro = hayFiltroEd();
+  let cuartosFiltro = null;
+  if (conFiltro) {
+    const { data, error } = await conLimite(aplicarFiltroEd(db.from("cuartos").select("codigo")), "Cobranza · cuartos del filtro");
+    if (error) throw error;
+    cuartosFiltro = (data || []).map((c) => c.codigo);
+  }
+  let qCob = db.from("v_seguimiento_cobranza").select("*");
+  if (cuartosFiltro) qCob = qCob.in("cuarto", cuartosFiltro);
   const [cob, sres, res] = await Promise.all([
-    conLimite(db.from("v_seguimiento_cobranza").select("*"), "Cobranza"),
-    db.from("v_seguimiento_resumen").select("*").maybeSingle(),
-    db.from("v_resumen_cobranza").select("*").eq("periodo", primerDiaMesISO()).maybeSingle(),
+    conLimite(qCob, "Cobranza"),
+    conFiltro ? Promise.resolve({ data: null, error: null }) : db.from("v_seguimiento_resumen").select("*").maybeSingle(),
+    conFiltro
+      ? conLimite(aplicarFiltroEd(db.from("v_resumen_cobranza_ed").select("*").eq("periodo", primerDiaMesISO())), "Cobranza · resumen por edificio")
+      : db.from("v_resumen_cobranza").select("*").eq("periodo", primerDiaMesISO()).maybeSingle(),
   ]);
   if (cob.error) throw cob.error;
   if (sres.error) throw sres.error;
+  if (conFiltro && res.error) throw res.error;
   // Los que requieren seguimiento van arriba; dentro de cada grupo se respeta el orden de la vista
   // (más días de atraso primero). sort es estable, así que solo se reordena por la bandera de la base.
   const filas = (cob.data || []).slice().sort((a, b) => (b.requiere_seguimiento ? 1 : 0) - (a.requiere_seguimiento ? 1 : 0));
-  const r = res.data;
-  const s = sres.data || {};
+  let r, s;
+  if (!conFiltro) {
+    r = res.data;
+    s = sres.data || {};
+  } else {
+    // Solo se cuentan y suman banderas e importes que ya calculó la base (no se recalcula ninguna regla).
+    const suma = (l) => l.reduce((a, f) => a + Number(f.total_a_cobrar || 0), 0);
+    const venc = filas.filter((f) => f.estado === "Vencido"), seg = filas.filter((f) => f.requiere_seguimiento);
+    s = {
+      vencidos: venc.length, monto_vencido: suma(venc),
+      requieren_seguimiento: seg.length, monto_requiere_seguimiento: suma(seg),
+      promesas_vencidas: filas.filter((f) => f.promesa_vencida).length,
+      promesas_vigentes: filas.filter((f) => f.promesa_fecha && f.promesa_fecha >= hoyISO()).length,
+    };
+    r = sumarResumenEd(res.data || []);
+  }
   // Suma del mismo importe que muestra cada tarjeta (total a hoy con recargo, ya calculado por la base).
   const totalPendiente = filas.reduce((a, f) => a + Number(f.total_a_cobrar || 0), 0);
   const pct = r?.pct_cobranza != null ? Math.round(r.pct_cobranza * 100) : null;
@@ -461,7 +624,7 @@ async function vistaCobranza() {
   const porCuartoMes = {};
   filas.forEach((f) => { const k = f.cuarto + "|" + f.periodo; porCuartoMes[k] = (porCuartoMes[k] || 0) + 1; });
 
-  let html = `<div id="sin-cargo"></div><div class="kpis">
+  let html = `${filtroEdHTML(cat)}<div id="sin-cargo"></div><div class="kpis">
     <div class="kpi"><small>Vencidos</small><b>${esc(s.vencidos ?? 0)}</b><small>${dinero(s.monto_vencido)}</small></div>
     <div class="kpi${Number(s.requieren_seguimiento) > 0 ? " kpi-alerta" : ""}"><small>Requieren seguimiento</small><b>${esc(s.requieren_seguimiento ?? 0)}</b><small>${dinero(s.monto_requiere_seguimiento)}</small></div>
     <div class="kpi${Number(s.promesas_vencidas) > 0 ? " kpi-alerta" : ""}"><small>Promesas vencidas</small><b>${esc(s.promesas_vencidas ?? 0)}</b><small>${esc(s.promesas_vigentes ?? 0)} vigente(s)</small></div>
@@ -497,6 +660,7 @@ async function vistaCobranza() {
     }).join("") + "</div>";
   }
   $("#contenido").innerHTML = html;
+  activarFiltroEd("cobranza");
   avisoSinCargo($("#sin-cargo")).catch(console.error);
   // El cargo se busca SIEMPRE por pago_id (no por cuarto+periodo: con relevo habría dos).
   const cargo = (id) => filas.find((x) => String(x.pago_id) === id);
@@ -781,9 +945,11 @@ async function vistaPagos() {
   const lista = [...new Set((periodos || []).map((p) => p.periodo))];
   if (!estado.filtroPagos.periodo) estado.filtroPagos.periodo = lista.includes(primerDiaMesISO()) ? primerDiaMesISO() : (lista[0] || "");
   const per = estado.filtroPagos.periodo;
+  const cat = await catalogoEdificios();
   let filas = [];
   if (per) {
-    const { data, error } = await conLimite(db.from("v_pagos").select("*").eq("periodo", per).order("cuarto"), "Pagos del mes");
+    // Filtro por edificio y piso (4.5) en la consulta: v_pagos trae edificio y piso al final.
+    const { data, error } = await conLimite(aplicarFiltroEd(db.from("v_pagos").select("*").eq("periodo", per)).order("cuarto"), "Pagos del mes");
     if (error) throw error;
     filas = data || [];
   }
@@ -803,6 +969,7 @@ async function vistaPagos() {
   }
 
   $("#contenido").innerHTML = `
+    ${filtroEdHTML(cat)}
     <div class="filtros filtros-mes">
       <label>Mes <select id="f-periodo">${lista.map((p) => `<option value="${p}" ${p === per ? "selected" : ""}>${mesCompleto(p)}</option>`).join("")}</select></label>
       <label>Buscar <input id="f-cuarto" placeholder="Cuarto o nombre" value="${esc(estado.filtroPagos.cuarto)}"></label>
@@ -826,6 +993,7 @@ async function vistaPagos() {
       </article>`;
     }).join("") || '<p class="vacio">Sin registros.</p>'}</div>`;
 
+  activarFiltroEd("pagos");
   $("#f-periodo").onchange = (e) => { estado.filtroPagos.periodo = e.target.value; irA("pagos"); };
   $("#f-cuarto").oninput = (e) => {
     estado.filtroPagos.cuarto = e.target.value;
@@ -869,10 +1037,13 @@ function bloqueEdificios(r) {
 // Fase 4: v_vigencia_actual trae además edificio, piso (0 = planta baja) y existe_desde. El bloque
 // "Edificios y pisos" (solo consulta, ambos roles) sale de v_edificios_pisos: una fila por edificio y piso con
 // cuartos, ocupados, vacíos y por_abrir / abre_el (cuartos que aún no existen). Se pinta en el orden de la vista.
+// Filtro por edificio y piso (4.5): se aplica en la consulta de v_vigencia_actual y del bloque de edificios;
+// los contadores (ocupados / total y renta mensual) salen de esas filas, así que respetan el filtro.
 async function vistaCuartos() {
+  const cat = await catalogoEdificios();
   const [vig, edif] = await Promise.all([
-    conLimite(db.from("v_vigencia_actual").select("*").order("cuarto"), "Cuartos"),
-    conLimite(db.from("v_edificios_pisos").select("*"), "Edificios y pisos"),
+    conLimite(aplicarFiltroEd(db.from("v_vigencia_actual").select("*")).order("cuarto"), "Cuartos"),
+    conLimite(aplicarFiltroEd(db.from("v_edificios_pisos").select("*")), "Edificios y pisos"),
   ]);
   const { data, error } = vig;
   if (error) throw error;
@@ -882,6 +1053,7 @@ async function vistaCuartos() {
   const renta = ocupados.reduce((s, c) => s + Number(c.total || 0), 0);
 
   $("#contenido").innerHTML = `
+    ${filtroEdHTML(cat)}
     <div class="kpis">
       <div class="kpi"><small>Ocupados</small><b>${ocupados.length} / ${(data || []).length}</b></div>
       <div class="kpi"><small>Renta mensual</small><b>${dinero(renta)}</b></div>
@@ -898,6 +1070,7 @@ async function vistaCuartos() {
       </article>`).join("") || '<p class="vacio">Sin resultados.</p>'}</div>`;
 
   // Administrar cuartos (solo propietario; el botón ni se pinta para el administrador).
+  activarFiltroEd("cuartos");
   const irGestion = $("#ir-gestion");
   if (irGestion) irGestion.onclick = () => irA("gestioncuartos");
   $("#b-cuartos").oninput = (e) => {
@@ -1158,7 +1331,7 @@ function modalNuevosCuartos(cat) {
     ok.disabled = false;
     if (error) { err.textContent = error.message || "No se pudieron crear los cuartos."; return; }
     const creados = (data || []).map((c) => c.codigo);
-    estado.catGastos = null; // el formulario de gastos vuelve a leer los cuartos activos
+    estado.catGastos = estado.catEd = null; // el formulario de gastos y el filtro por edificio vuelven a leer los cuartos
     m.close();
     aviso(creados.length === 1 ? `Se creó 1 cuarto: ${creados[0]}` : `Se crearon ${creados.length} cuartos: ${creados.join(", ")}`);
     irA("gestioncuartos");
@@ -1215,7 +1388,7 @@ function modalEditarCuarto(c, cat) {
     const { error } = await db.rpc("editar_cuarto", { p_codigo: c.codigo, p_cambios: cambios });
     ok.disabled = false;
     if (error) { err.textContent = error.message || "No se pudo guardar."; return; }
-    estado.catGastos = null; // activar/desactivar cambia los cuartos del formulario de gastos
+    estado.catGastos = estado.catEd = null; // activar/desactivar o cambiar de piso cambia el formulario de gastos y el filtro por edificio
     m.close();
     aviso(`Cuarto ${c.codigo} actualizado`);
     irA("gestioncuartos");
@@ -1231,6 +1404,7 @@ async function eliminarCuarto(c, boton) {
   boton.disabled = false;
   if (error) return falla(error);
   aviso(`Cuarto ${c.codigo} eliminado`);
+  estado.catGastos = estado.catEd = null; // el cuarto ya no debe aparecer en selectores ni filtros
   irA("gestioncuartos");
 }
 
@@ -1744,14 +1918,21 @@ async function catalogosGastos() {
   const [cat, med, cua] = await Promise.all([
     conLimite(db.from("categorias_gasto").select("nombre,tipo").order("nombre"), "Categorías de gasto"),
     conLimite(db.from("medidores").select("codigo,edificio").order("codigo"), "Medidores"),
-    conLimite(db.from("cuartos").select("codigo").eq("activo", true).order("codigo"), "Cuartos activos"),
+    // Cuartos activos que ya existen (un cuarto "Por abrir" no aparece en ningún selector), con edificio y piso
+    // para agruparlos en el selector.
+    conLimite(db.from("cuartos").select("codigo,edificio,piso").eq("activo", true)
+      .or(`existe_desde.is.null,existe_desde.lte.${hoyISO()}`).order("codigo"), "Cuartos activos"),
   ]);
   if (cat.error) throw cat.error;
   if (med.error) throw med.error;
   if (cua.error) throw cua.error;
-  estado.catGastos = { categorias: cat.data || [], medidores: med.data || [], cuartos: (cua.data || []).map((c) => c.codigo) };
+  estado.catGastos = { categorias: cat.data || [], medidores: med.data || [], cuartos: cua.data || [] };
   return estado.catGastos;
 }
+
+// Filtro por edificio en Gastos, Medidores y Gráficas (4.5): los gastos generales no se reparten por edificio.
+const NOTA_GASTOS_GENERALES = "Los gastos generales (agua, internet, etc.) son de todo el inmueble y no se reparten por edificio.";
+const AVISO_GASTOS_ED = "Con un edificio elegido se ven sus recibos de luz (por el edificio de su medidor) y los gastos de sus cuartos. " + NOTA_GASTOS_GENERALES + " Aparecen solo con “Todos”.";
 
 // Categorías con duplicado BLOQUEADO por la base: un solo gasto por categoría, medidor y mes inicial.
 // Las demás categorías (mantenimiento, compras…) pueden repetirse, por eso solo en estas se consulta
@@ -1766,7 +1947,7 @@ async function vistaGastos() {
     $("#contenido").innerHTML = '<p class="vacio">Los gastos solo los ve el propietario.</p>';
     return;
   }
-  const cat = await catalogosGastos();
+  const [cat, catEd] = await Promise.all([catalogosGastos(), catalogoEdificios()]);
   if (estado.filtroGastos.mes === null) estado.filtroGastos.mes = primerDiaMesISO();
   const { mes, categoria } = estado.filtroGastos;
 
@@ -1778,6 +1959,8 @@ async function vistaGastos() {
   if (mes) q = q.lte("periodo_inicio", mes).gte("periodo_fin", mes);
   else q = q.gte("periodo_fin", desde24);
   if (categoria) q = q.eq("categoria", categoria);
+  // Filtro por edificio (4.5, sin piso): v_gastos.edificio = edificio del medidor o del cuarto; vacío = gasto general.
+  q = aplicarFiltroEd(q, { soloEdificio: true });
   const { data, error } = await conLimite(q.order("fecha", { ascending: false }).order("id", { ascending: false }), "Gastos");
   if (error) throw error;
   const filas = data || [];
@@ -1793,6 +1976,8 @@ async function vistaGastos() {
   for (let i = 2; i >= -24; i--) opcionesMes.push(mesMas(primerDiaMesISO(), i));
 
   $("#contenido").innerHTML = `
+    ${filtroEdHTML(catEd, { soloEdificio: true })}
+    ${hayFiltroEd(true) ? `<p class="suave nota-ed">${AVISO_GASTOS_ED}</p>` : ""}
     <div class="filtros">
       <label>Mes cubierto <select id="fg-mes">
         <option value="" ${!mes ? "selected" : ""}>Últimos 24 meses</option>
@@ -1823,6 +2008,7 @@ async function vistaGastos() {
       </article>`;
     }).join("") || '<p class="vacio">Sin gastos con este filtro.</p>'}</div>`;
 
+  activarFiltroEd("gastos");
   $("#fg-mes").onchange = (e) => { estado.filtroGastos.mes = e.target.value; irA("gastos"); };
   $("#fg-cat").onchange = (e) => { estado.filtroGastos.categoria = e.target.value; irA("gastos"); };
   $("#g-nuevo").onclick = () => modalGasto(null).catch(falla);
@@ -1836,6 +2022,9 @@ async function modalGasto(g) {
   const cat = await catalogosGastos();
   const m = $("#modal");
   const opt = (lista, sel) => lista.map((v) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(v)}</option>`).join("");
+  // Al editar un gasto de un cuarto que ya no está en la lista (inactivo), se conserva como opción para no perderlo.
+  const cuartosGasto = g?.cuarto && !cat.cuartos.some((c) => c.codigo === g.cuarto)
+    ? [...cat.cuartos, { codigo: g.cuarto, edificio: g.edificio ?? null, piso: g.piso ?? null }] : cat.cuartos;
   // En la vista, un gasto de un solo mes trae periodo_fin = periodo_inicio: en el formulario se deja vacío.
   const finActual = g && g.periodo_fin !== g.periodo_inicio ? aMes(g.periodo_fin) : "";
   const comp = g ? (g.comprobante === true ? "si" : g.comprobante === false ? "no" : "") : "";
@@ -1852,13 +2041,13 @@ async function modalGasto(g) {
     </div>
     <p class="suave" style="margin-top:4px">Deja el mes final vacío si el recibo es de un solo mes. Si cubre varios, el monto se reparte en partes iguales.</p>
     <label id="g-medidor-lbl">Medidor <select id="g-medidor">
-      <option value="">General (sin medidor)</option>${opt(cat.medidores.map((x) => x.codigo), g?.medidor)}</select></label>
+      <option value="">General (sin medidor)</option>${opcionesMedidoresAgrupadas(cat.medidores, g?.medidor)}</select></label>
     <label>Consumo <span id="g-unidad"></span> <input type="number" id="g-consumo" min="0" step="0.01" inputmode="decimal" value="${g?.consumo != null ? esc(g.consumo) : ""}" placeholder="Opcional"></label>
     <label>Concepto <input id="g-concepto" maxlength="200" value="${esc(g?.concepto || "")}" placeholder="Opcional"></label>
     <label>Proveedor <input id="g-proveedor" maxlength="120" value="${esc(g?.proveedor || "")}" placeholder="Opcional"></label>
     <div class="dos-col">
       <label>Método <select id="g-metodo"><option value="">—</option>${opt(estado.metodos, g?.metodo)}</select></label>
-      <label>Cuarto <select id="g-cuarto"><option value="">Ninguno</option>${opt(cat.cuartos, g?.cuarto)}</select></label>
+      <label>Cuarto <select id="g-cuarto"><option value="">Ninguno</option>${opcionesCuartosAgrupadas(cuartosGasto, { valor: g?.cuarto })}</select></label>
     </div>
     <label>Comprobante <select id="g-comprobante">
       <option value="" ${comp === "" ? "selected" : ""}>Sin capturar</option>
@@ -1976,10 +2165,13 @@ async function vistaConsumo() {
     return;
   }
   const cat = estado.filtroConsumo.categoria;
+  const catEd = await catalogoEdificios();
   // Solo los últimos 24 meses (contando el actual; los recibos adelantados también entran). El promedio previo,
   // la variación y la alerta NO cambian: la vista los calcula con una ventana sobre TODO el historial de cada
   // medidor y el filtro por mes se aplica después. Orden por mes (lo más reciente arriba en cada medidor).
-  const { data, error } = await conLimite(db.from("v_consumo_medidor").select("*").eq("categoria", cat)
+  // Filtro por edificio (4.5, sin piso): v_consumo_medidor.edificio = edificio del medidor de luz. Agua e
+  // internet (medidor "General") no tienen edificio: solo aparecen con "Todos".
+  const { data, error } = await conLimite(aplicarFiltroEd(db.from("v_consumo_medidor").select("*").eq("categoria", cat), { soloEdificio: true })
     .gte("mes", mesMas(primerDiaMesISO(), -23)).order("mes", { ascending: false }).order("medidor"), "Consumo");
   if (error) throw error;
   const filas = data || [];
@@ -2015,6 +2207,8 @@ async function vistaConsumo() {
       }).join("")}</tbody></table></div>`;
 
   $("#contenido").innerHTML = `
+    ${filtroEdHTML(catEd, { soloEdificio: true })}
+    ${hayFiltroEd(true) ? `<p class="suave nota-ed">${AVISO_GASTOS_ED}</p>` : ""}
     <div class="filtros">
       <label>Categoría <select id="fc-cat">
         ${["Luz", "Agua", "Internet"].map((c) => `<option ${c === cat ? "selected" : ""}>${c}</option>`).join("")}</select></label>
@@ -2025,9 +2219,12 @@ async function vistaConsumo() {
         <h3>${cat === "Luz" ? "Medidor " + esc(gr.medidor) : esc(cat) + " · " + esc(gr.medidor)}</h3>
         ${cat === "Luz" && gr.cuartos != null ? `<p class="suave">Atiende ${esc(gr.cuartos)} cuarto(s)</p>` : ""}
         ${tabla(gr)}
-      </article>`).join("") : `<p class="vacio">Sin recibos de ${esc(cat)} capturados.</p>`}
+      </article>`).join("") : hayFiltroEd(true) && cat !== "Luz"
+        ? `<p class="vacio">${esc(cat)} es un gasto general del inmueble: elige “Todos” en Edificio para verlo.</p>`
+        : `<p class="vacio">Sin recibos de ${esc(cat)} capturados${hayFiltroEd(true) ? " para este edificio" : ""}.</p>`}
     <div class="acciones"><button class="btn" id="fc-gastos" type="button">🧾 Capturar recibo en Gastos</button></div>`;
 
+  activarFiltroEd("consumo");
   $("#fc-cat").onchange = (e) => { estado.filtroConsumo.categoria = e.target.value; irA("consumo"); };
   $("#fc-gastos").onclick = () => irA("gastos");
 }
@@ -2334,9 +2531,11 @@ const numONull = (v) => (String(v ?? "").trim() === "" ? null : Number(v));
 
 async function vistaInquilinos() {
   const esProp = estado.rol === "propietario";
+  // Filtro por edificio y piso (4.5) en ambas consultas (las dos vistas traen edificio y piso).
+  const cat = await catalogoEdificios();
   const [va, ve] = await Promise.all([
-    conLimite(db.from("v_vigencia_actual").select("*").order("cuarto"), "Inquilinos · vigencias"),
-    conLimite(db.from("v_estancias").select("*"), "Inquilinos · estancias"),
+    conLimite(aplicarFiltroEd(db.from("v_vigencia_actual").select("*")).order("cuarto"), "Inquilinos · vigencias"),
+    conLimite(aplicarFiltroEd(db.from("v_estancias").select("*")), "Inquilinos · estancias"),
   ]);
   if (va.error) throw va.error;
   if (ve.error) throw ve.error;
@@ -2390,7 +2589,8 @@ async function vistaInquilinos() {
           <div class="acciones"><button class="btn" data-editar="${esc(e.estancia_id)}" type="button">Editar datos</button></div></article>`).join("")
         || '<p class="vacio">Sin estancias con este filtro.</p>'}</div>`;
   }
-  $("#contenido").innerHTML = selector + cuerpo;
+  $("#contenido").innerHTML = filtroEdHTML(cat) + selector + cuerpo;
+  activarFiltroEd("inquilinos");
 
   const cont = $("#contenido");
   cont.querySelectorAll("[data-sub]").forEach((b) => b.addEventListener("click", () => { estado.inq.vista = b.dataset.sub; irA("inquilinos"); }));
@@ -2583,7 +2783,7 @@ async function modalCambioCuarto(c, tabRegreso) {
     <p class="suave">${esc(e.inquilino)} · ${esc(c.cuarto)} desde ${fechaCorta(e.inicio)} · renta mensual ${c.total != null ? dinero(c.total) : "—"}</p>
     <div class="dos-col">
       <label>Cuarto nuevo <select id="cc-destino" required>
-        ${libres.map((x) => `<option value="${esc(x.cuarto)}">${esc(x.cuarto)}${x.fin_estancia ? " (salió " + fechaCorta(x.fin_estancia) + ")" : ""}</option>`).join("")}</select></label>
+        ${opcionesCuartosAgrupadas(libres, { etiqueta: (x) => esc(x.cuarto) + (x.fin_estancia ? " (salió " + fechaCorta(x.fin_estancia) + ")" : "") })}</select></label>
       <label>Fecha del cambio <input type="date" id="cc-fecha" value="${hoyISO()}" required></label>
     </div>
 
@@ -3137,8 +3337,9 @@ function dibujarGraficas() {
 function pintarGraficas() {
   const gs = estado.graficas, meses = gs[0].meses;
   const rango = `${mesAnio(meses[0])} – ${mesAnio(meses[meses.length - 1])}`;
-  $("#contenido").innerHTML = `<p class="suave">${meses.length < 12 ? `${meses.length} meses con datos` : "Últimos 12 meses"}: ${rango}. Toca un mes para ver su detalle.</p>
+  $("#contenido").innerHTML = `${estado.graficasCab || ""}<p class="suave">${meses.length < 12 ? `${meses.length} meses con datos` : "Últimos 12 meses"}: ${rango}. Toca un mes para ver su detalle.</p>
     ${gs.map(tarjetaGrafica).join("")}`;
+  activarFiltroEd("graficas");
   $("#contenido").querySelectorAll(".leyenda-btn").forEach((b) => b.addEventListener("click", () => resaltarSerie(+b.dataset.k, b.dataset.serie)));
   dibujarGraficas();
 }
@@ -3154,25 +3355,63 @@ window.addEventListener("resize", () => {
   dibujarGraficas._t = setTimeout(() => { if (estado.tab === "graficas") dibujarGraficas(); }, 200);
 });
 
+// Filtro por edificio y piso (4.5):
+//  · Sin filtro: exactamente lo de antes (v_metricas_mensuales, luz por medidor y gasto por categoría).
+//  · Con filtro: v_metricas_mensuales_ed con las filas del edificio/piso elegido, SUMADAS por mes con
+//    sumarResumenEd (ocupación % = ocupados / totales y cobranza % = cobrada / facturada de las sumas). No se
+//    muestran utilidad ni gastos generales (no se reparten por edificio): solo ingresos (propietario), ocupación,
+//    cobranza y la luz del edificio (v_gastos_mensual_ed, categoría Luz, solo propietario). La luz solo se separa
+//    por edificio: con un piso elegido no se muestra.
 async function vistaGraficas() {
   const esProp = estado.rol === "propietario";
   const actual = primerDiaMesISO(), desde = mesMas(actual, -11);
-  const consultas = [conLimite(db.from("v_metricas_mensuales").select("*").gte("mes", desde).lte("mes", actual).order("mes"), "Gráficas · métricas")];
-  if (esProp) consultas.push(
+  const catEd = await catalogoEdificios();
+  const conFiltro = hayFiltroEd();
+  const verLuzEd = conFiltro && esProp && estado.filtroEd.piso === "";
+  // Nota con filtro: qué se ve. Al administrador (que nunca ve utilidad ni gastos) solo se le dice qué gráficas son.
+  const vistas = [esProp && "ingresos", "ocupación", "cobranza", verLuzEd && "luz"].filter(Boolean);
+  const listaVistas = vistas.slice(0, -1).join(", ") + " y " + vistas.at(-1);
+  estado.graficasCab = filtroEdHTML(catEd) + (conFiltro
+    ? `<p class="suave nota-ed">Con filtro se muestran ${listaVistas} del edificio o piso elegido.${esProp
+      ? ` No se muestran utilidad ni gastos generales.${!verLuzEd ? " La luz solo se separa por edificio: con un piso elegido no se muestra." : ""} ${NOTA_GASTOS_GENERALES}` : ""}</p>`
+    : "");
+  const consultas = [conFiltro
+    ? conLimite(aplicarFiltroEd(db.from("v_metricas_mensuales_ed").select("*").gte("mes", desde).lte("mes", actual)).order("mes"), "Gráficas · métricas por edificio")
+    : conLimite(db.from("v_metricas_mensuales").select("*").gte("mes", desde).lte("mes", actual).order("mes"), "Gráficas · métricas")];
+  if (esProp && !conFiltro) consultas.push(
     conLimite(db.from("v_consumo_medidor").select("mes,medidor,monto,consumo,costo_unitario").eq("categoria", "Luz").gte("mes", desde).lte("mes", actual), "Gráficas · luz"),
     conLimite(db.from("v_gasto_por_categoria").select("mes,categoria,tipo,monto").gte("mes", desde).lte("mes", actual), "Gráficas · gasto por categoría"),
   );
+  if (verLuzEd) consultas.push(
+    conLimite(db.from("v_gastos_mensual_ed").select("mes,monto_mensual").eq("categoria", "Luz").eq("edificio", estado.filtroEd.edificio).gte("mes", desde).lte("mes", actual), "Gráficas · luz del edificio"),
+  );
   const res = await Promise.all(consultas);
   res.forEach((r) => { if (r.error) throw r.error; });
-  const met = res[0].data || [];
-  if (!met.length) { $("#contenido").innerHTML = '<p class="vacio">Aún no hay meses con datos.</p>'; return; }
+  let met = res[0].data || [];
+  if (conFiltro) {
+    // Una fila por mes: suma de los edificios/pisos elegidos (los % se recalculan con las sumas).
+    const porMes = {};
+    met.forEach((x) => { (porMes[x.mes] = porMes[x.mes] || []).push(x); });
+    met = Object.keys(porMes).sort().map((mes) => ({ mes, ...sumarResumenEd(porMes[mes]) }));
+  }
+  if (!met.length) { $("#contenido").innerHTML = `${estado.graficasCab}<p class="vacio">Aún no hay meses con datos.</p>`; activarFiltroEd("graficas"); return; }
   const meses = met.map((x) => x.mes);
   const iCurso = meses.indexOf(actual); // el mes actual aún no termina
   const C = COLORES_GRAFICAS;
   const gs = [];
 
-  // 1. Ingresos contra gastos y utilidad (solo propietario).
-  if (esProp) gs.push({
+  // 1 (con filtro). Ingresos del edificio/piso: renta y recargos cobrados, sin gastos ni utilidad (solo propietario).
+  if (esProp && conFiltro) gs.push({
+    titulo: "Ingresos", subtitulo: "Renta y recargos cobrados del edificio o piso elegido. Sin gastos ni utilidad.",
+    meses, valor: (i, k) => met[i][k], fmtEje: pesosCorto, fmtValor: (v) => dinero(v),
+    series: [
+      { key: "renta_cobrada", nombre: "Renta cobrada", color: C.cobrado, tipo: "barra", grupo: "ingresos" },
+      { key: "recargos_cobrados", nombre: "Recargos cobrados", color: C.recargos, tipo: "barra", grupo: "ingresos" },
+    ],
+  });
+
+  // 1. Ingresos contra gastos y utilidad (solo propietario y sin filtro).
+  if (esProp && !conFiltro) gs.push({
     titulo: "Ingresos, gastos y utilidad",
     subtitulo: "Columna izquierda: ingresos (renta + recargos + lo retenido de depósitos). Derecha: gastos operativos. Las inversiones no restan.",
     meses, valor: (i, k) => met[i][k], fmtEje: pesosCorto, fmtValor: (v) => dinero(v), etiqueta: "utilidad_operativa",
@@ -3212,7 +3451,22 @@ async function vistaGraficas() {
     ],
   });
 
-  if (esProp) {
+  // 4 (con filtro y sin piso). Luz del edificio: suma mensual de sus recibos de luz (solo propietario).
+  if (verLuzEd) {
+    const luzEd = res[1].data || [];
+    const montoLuz = (i) => {
+      const l = luzEd.filter((x) => x.mes === meses[i]);
+      return l.length ? l.reduce((a, x) => a + Number(x.monto_mensual || 0), 0) : null;
+    };
+    gs.push({
+      titulo: "Luz del edificio", subtitulo: "Monto mensual de los recibos de luz de los medidores de este edificio.",
+      vacio: luzEd.length ? null : "Sin recibos de luz de este edificio en estos meses.",
+      meses, valor: (i) => montoLuz(i), fmtEje: pesosCorto, fmtValor: (v) => dinero(v),
+      series: [{ key: "luz", nombre: "Luz", color: C.categorias.Luz, tipo: "barra", grupo: "l" }],
+    });
+  }
+
+  if (esProp && !conFiltro) {
     // 4. Luz por medidor: monto y costo por kWh en DOS gráficas (escalas distintas: nunca doble eje).
     // Cada medidor: su color de COLORES_MEDIDORES (según el tema) + su propio marcador (no depende solo del color).
     // Leyenda tocable para resaltar un medidor (g.resaltable) y etiqueta con el código al final de cada línea.
@@ -3431,9 +3685,11 @@ async function descargarRespaldo(res) {
 // El depósito NO suma a la utilidad; solo lo retenido (columna retenciones_deposito).
 async function vistaDepositos() {
   const esProp = estado.rol === "propietario";
+  // Filtro por edificio y piso (4.5) en la consulta (v_depositos: edificio y piso del último cuarto de la persona).
+  const cat = await catalogoEdificios();
   const [vd, ve] = await Promise.all([
-    conLimite(db.from("v_depositos").select("*"), "Depósitos"),
-    conLimite(db.from("v_estancias").select("inquilino_id,inquilino,cuarto,inicio,estado").eq("estado", "Vigente"), "Depósitos · estancias vigentes"),
+    conLimite(aplicarFiltroEd(db.from("v_depositos").select("*")), "Depósitos"),
+    conLimite(aplicarFiltroEd(db.from("v_estancias").select("inquilino_id,inquilino,cuarto,inicio,estado").eq("estado", "Vigente")), "Depósitos · estancias vigentes"),
   ]);
   if (vd.error) throw vd.error;
   if (ve.error) throw ve.error;
@@ -3463,6 +3719,7 @@ async function vistaDepositos() {
     : `<span class="etq aviso">${esc(d.estado)}</span>`;
 
   $("#contenido").innerHTML = `
+    ${filtroEdHTML(cat)}
     <div class="kpis">
       <div class="kpi"><small>En guarda</small><b>${dinero(enGuarda)}</b><small>${retenidos.length} depósito(s)</small></div>
       <div class="kpi"><small>Pendientes de liquidar</small><b>${pendientes.length}</b><small>ya salieron</small></div>
@@ -3491,6 +3748,7 @@ async function vistaDepositos() {
         </div>
       </article>`).join("") || '<p class="vacio">Sin depósitos con este filtro.</p>'}</div>`;
 
+  activarFiltroEd("depositos");
   $("#dep-filtro").onchange = (e) => { estado.dep.filtro = e.target.value; irA("depositos"); };
   $("#dep-q").oninput = (e) => {
     estado.dep.q = e.target.value;
