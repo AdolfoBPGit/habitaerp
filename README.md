@@ -1,19 +1,22 @@
 # HabitaERP · PWA
 
-Control de rentas de cuartos para estudiantes. HTML + CSS + JavaScript sin framework y sin paso de compilación; se conecta a una base de datos en Supabase y se publica en GitHub Pages. Funciona en el celular (Android) y en la laptop, con tema claro y oscuro, y se puede instalar como app.
+Control de rentas de cuartos para estudiantes, en uno o más edificios con pisos (el número de cuartos y edificios sale de la base de datos). HTML + CSS + JavaScript sin framework y sin paso de compilación; se conecta a una base de datos en Supabase y se publica en GitHub Pages. Funciona en el celular (Android) y en la laptop, con tema claro y oscuro, y se puede instalar como app.
 
 La lógica del negocio (recargos, descuentos, prorrateos, cierres) vive en la base de datos. La app solo muestra y captura.
 
 ## Qué incluye
 
 **Pestañas principales** (propietario y administrador)
-- **Cobranza**: lo vencido y lo que está en gracia, seguimiento (contactos y promesas de pago), mensaje de WhatsApp y registrar pago. Avisa si faltan cargos del mes y permite generarlos.
-- **Pagos**: consulta por mes con búsqueda por cuarto o nombre, y botón **Enviar recibo** por WhatsApp en los cargos pagados.
-- **Cuartos**: ocupación, renta mensual, detalle del inquilino, historial de pagos y cambio de cuarto.
+- **Cobranza**: lo vencido y lo que está en gracia, seguimiento (contactos y promesas de pago), mensaje de WhatsApp y registrar pago con su **recibo por WhatsApp**. Avisa si faltan cargos del mes y permite generarlos.
+- **Pagos**: consulta por mes con búsqueda por cuarto o nombre, botón **Enviar recibo** en los cargos pagados de meses no cerrados y acceso a **Adelantar pago** (la renta del mes siguiente cuando el mes en curso ya está pagado).
+- **Cuartos**: ocupación, renta mensual, bloque de edificios y pisos (con los cuartos por abrir), detalle del inquilino, historial de pagos y cambio de cuarto. El propietario tiene además **Administrar cuartos** (alta de uno o varios cuartos, edición, activar o desactivar, y medidores de luz).
+
+Cobranza, Pagos, Cuartos, Inquilinos, Depósitos, Adelantar pago y Gráficas tienen un **filtro de edificio y piso** (Gastos y Consumo, solo edificio). Siempre abre en Todos; con filtro, Gráficas no muestra utilidad ni gastos generales.
 
 **Menú Más**
 | Módulo | Quién |
 |---|---|
+| Adelantar pago: renta del mes siguiente (también desde Pagos) | Ambos |
 | Inquilinos: alta, salida, edición e historial de estancias (cambio de renta solo el propietario) | Ambos |
 | Depósitos: en guarda, pendientes de liquidar y liquidaciones (liquidar solo el propietario) | Ambos |
 | Pronto Pago: quién gana el descuento de enero (confirmar la lista solo el propietario) | Ambos |
@@ -21,7 +24,8 @@ La lógica del negocio (recargos, descuentos, prorrateos, cierres) vive en la ba
 | Ayuda: guía de uso según el rol | Ambos |
 | Gastos y Consumo (luz por medidor, agua e internet) | Propietario |
 | Cierre de mes y Resumen del año (cierre de año) | Propietario |
-| Respaldo (JSON y Excel) | Propietario |
+| Actividad: quién registró qué, con fecha y hora | Propietario |
+| Respaldo (JSON y Excel), con recordatorio mensual | Propietario |
 | Mi cuenta: verificación en dos pasos | Propietario |
 
 El propietario entra con **verificación en dos pasos** obligatoria (código de una app autenticadora). El administrador entra con correo y contraseña.
@@ -40,7 +44,7 @@ El propietario entra con **verificación en dos pasos** obligatoria (código de 
 5. Abre la dirección en el celular o la laptop e instala la app (menú del navegador → "Instalar app").
 
 ## Actualizar la app
-Cambia los archivos, haz commit y push. Si cambias `app.js`, `styles.css` o `index.html`, sube también el número `VERSION` en `sw.js`. Después abre la app dos veces en el celular para que tome la versión nueva.
+Trabaja en la carpeta `habitaerp`. Cambia los archivos, haz commit y push. Si cambias `app.js`, `styles.css`, `index.html` o `ayuda.js`, sube también el número `VERSION` en `sw.js`. Después abre la app dos veces en el celular para que tome la versión nueva.
 
 ## Archivos
 | Archivo | Para qué sirve |
@@ -52,6 +56,6 @@ Cambia los archivos, haz commit y push. Si cambias `app.js`, `styles.css` o `ind
 | `config.js` | URL y llave pública de Supabase |
 | `sw.js` y `manifest.webmanifest` | Instalación, arranque rápido y uso sin conexión |
 | `icons/` | Íconos de la app |
-| `docs/` | Reglas de negocio y guía del administrador |
+| `docs/` | `HabitaERP_Reglas_de_Negocio.docx` (reglas de negocio) y `HabitaERP Guia del administrador.pdf` (guía de uso) |
 | `DICCIONARIO_DE_DATOS.md` | Tablas, vistas y funciones de la base |
 | `CLAUDE.md` | Contexto y reglas para desarrollar con Claude Code |

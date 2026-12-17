@@ -1,7 +1,7 @@
 // Contenido de la pantalla Ayuda (texto plano: la app lo escapa con esc()).
 // Cada sección trae roles: se muestra solo a esos roles. Fuente: la misma de la guía en PDF.
 window.AYUDA = {
- "version": "2026-12",
+ "version": "2026-12-16",
  "secciones": [
   {
    "id": "empezar",
@@ -27,10 +27,6 @@ window.AYUDA = {
     {
      "tipo": "li",
      "texto": "Cuando haya una versión nueva, abre la app dos veces para que se actualice."
-    },
-    {
-     "tipo": "li",
-     "texto": "Filtro por edificio y piso: arriba de Cobranza, Pagos, Cuartos, Inquilinos, Depósitos y Gráficas puedes elegir un edificio y un piso (en Gastos y Medidores, solo edificio). Siempre empieza en Todos y vuelve a Todos al cambiar de pantalla; Quitar filtro regresa a Todos."
     },
     {
      "tipo": "aviso",
@@ -70,6 +66,18 @@ window.AYUDA = {
     {
      "tipo": "li",
      "texto": "Si un cargo de enero trae descuento, es el Pronto Pago que aprobó el propietario. No lo modifiques."
+    },
+    {
+     "tipo": "li",
+     "texto": "Después de registrar un pago aparece el panel Pago registrado; toca Enviar recibo por WhatsApp: se abre WhatsApp con el mensaje escrito (nombre, cuarto, mes, renta, recargo o descuento si los hubo, total, fecha y método) y solo tocas Enviar. El panel se queda abierto hasta que tocas Cerrar. La app nunca manda nada sola. Si tienes WhatsApp Business, el mensaje sale de la cuenta del dispositivo donde se abre."
+    },
+    {
+     "tipo": "li",
+     "texto": "Si el inquilino no tiene un teléfono válido, la app avisa y no abre WhatsApp. Corrígelo en Más › Inquilinos › Editar datos."
+    },
+    {
+     "tipo": "li",
+     "texto": "Con más de un edificio o piso, usa el filtro de edificio y piso (ver Filtrar por edificio y piso)."
     }
    ]
   },
@@ -135,19 +143,19 @@ window.AYUDA = {
     },
     {
      "tipo": "li",
-     "texto": "Al guardar un pago (desde Cobranza o desde Pagos) aparece el panel Pago registrado con el cuarto, el mes y el total pagado. Toca Enviar recibo por WhatsApp: se abre WhatsApp con el mensaje escrito y solo tocas Enviar. El panel se queda abierto hasta que tocas Cerrar. Si tienes WhatsApp Business, el mensaje sale de la cuenta del dispositivo donde se abre."
+     "texto": "Al guardar un pago (desde Cobranza o desde Pagos) aparece el panel Pago registrado con el cuarto, el mes y el total pagado. Toca Enviar recibo por WhatsApp: se abre WhatsApp con el mensaje escrito y solo tocas Enviar. El panel se queda abierto hasta que tocas Cerrar."
     },
     {
      "tipo": "li",
-     "texto": "Si el inquilino no tiene un teléfono válido, el panel lo avisa y solo queda el botón Cerrar. Agrega el teléfono en su ficha (Más › Inquilinos)."
+     "texto": "Si el inquilino no tiene un teléfono válido, el panel lo avisa y solo queda el botón Cerrar. Agrega el teléfono en su ficha (Más › Inquilinos › Editar datos)."
     },
     {
      "tipo": "li",
-     "texto": "Para reenviarlo después: en Pagos, cada pago cobrado de un mes que aún no está cerrado tiene su botón Enviar recibo. En los meses cerrados ya no aparece."
+     "texto": "Para reenviarlo después: en Pagos, cada pago cobrado de un mes que aún no está cerrado tiene su botón Enviar recibo. En un cargo pendiente o en un mes cerrado no aparece."
     },
     {
      "tipo": "li",
-     "texto": "Adelantar pago: registra la renta del mes siguiente cuando el mes en curso ya está pagado. En enero hace falta confirmar antes el Pronto Pago."
+     "texto": "Arriba de Pagos está el botón Adelantar pago (ver Adelantar pago)."
     },
     {
      "tipo": "aviso",
@@ -170,11 +178,85 @@ window.AYUDA = {
     },
     {
      "tipo": "li",
+     "texto": "Los cuartos están en edificios (A, B, C…) y en pisos (planta baja, piso 1…). El código del cuarto lleva la letra del edificio y dos dígitos; no lleva el piso."
+    },
+    {
+     "tipo": "li",
+     "texto": "Un cuarto con fecha de apertura futura está Por abrir: no aparece en la lista ni cuenta como vacío hasta que exista. En el bloque Edificios y pisos verás cuántos hay por abrir y desde qué fecha."
+    },
+    {
+     "tipo": "li",
+     "texto": "Solo el propietario da de alta, edita o desactiva cuartos y medidores (botón Administrar cuartos). El administrador ve la lista, sin botones de cambio."
+    },
+    {
+     "tipo": "li",
      "texto": "Para corregir el teléfono (10 dígitos), las notas o el depósito de un inquilino, ve a Más › Inquilinos › Editar datos."
     },
     {
      "tipo": "li",
      "texto": "Aquí también se cambia a un inquilino de cuarto (ver más abajo). El alta y la salida de inquilinos se explican en sus propias secciones."
+    }
+   ]
+  },
+  {
+   "id": "filtro",
+   "titulo": "Filtrar por edificio y piso",
+   "icono": "🏢",
+   "roles": [
+    "administrador",
+    "propietario"
+   ],
+   "bloques": [
+    {
+     "tipo": "li",
+     "texto": "En Cobranza, Pagos, Cuartos, Inquilinos, Depósitos, Adelantar pago y Gráficas hay un filtro de edificio y piso (en Gastos y Consumo, solo edificio). Siempre abre en Todos, vuelve a Todos al cambiar de pantalla y no recuerda tu última elección."
+    },
+    {
+     "tipo": "li",
+     "texto": "Elige un edificio y, si quieres, un piso. Toca Quitar filtro para volver a ver todo. Si solo hay un edificio con un piso, el filtro no aparece."
+    },
+    {
+     "tipo": "li",
+     "texto": "Con un filtro activo, los totales y contadores de la pantalla son solo de ese edificio o piso."
+    }
+   ]
+  },
+  {
+   "id": "adelantar",
+   "titulo": "Adelantar pago",
+   "icono": "⏩",
+   "roles": [
+    "administrador",
+    "propietario"
+   ],
+   "bloques": [
+    {
+     "tipo": "p",
+     "texto": "Sirve para cobrar la renta del mes siguiente cuando el inquilino la paga antes de tiempo."
+    },
+    {
+     "tipo": "li",
+     "texto": "Abre Adelantar pago (botón arriba de Pagos, o Más › Adelantar pago): la lista dice quién puede adelantar y, si no puede, el motivo."
+    },
+    {
+     "tipo": "li",
+     "texto": "Solo se puede adelantar un mes (el siguiente) y solo si el mes en curso de ese inquilino ya está pagado."
+    },
+    {
+     "tipo": "li",
+     "texto": "Para registrarlo toca Registrar pago adelantado, pon la fecha real en que pagó (hoy o hasta 31 días atrás, nunca futura), el método y confirma. Después puedes enviar el recibo por WhatsApp."
+    },
+    {
+     "tipo": "li",
+     "texto": "No hay recargo. Si el mes siguiente es enero, el propietario debe haber confirmado antes el Pronto Pago: la lista te avisa y el descuento se aplica solo."
+    },
+    {
+     "tipo": "li",
+     "texto": "Quien se va este mes, o tiene un cambio de inquilino el mes siguiente, aparece sin botón y con el motivo."
+    },
+    {
+     "tipo": "aviso",
+     "texto": "Un mes con pago adelantado ya no admite cambio de renta ni una salida anterior a él. Si hace falta, avisa al propietario."
     }
    ]
   },
@@ -360,6 +442,10 @@ window.AYUDA = {
     {
      "tipo": "li",
      "texto": "Borrar pagos y descargar el respaldo."
+    },
+    {
+     "tipo": "li",
+     "texto": "Dar de alta, editar o desactivar cuartos y medidores, y ver la pantalla Actividad."
     }
    ]
   },
@@ -389,23 +475,35 @@ window.AYUDA = {
     },
     {
      "tipo": "li",
+     "texto": "Cuando se abre un piso: Cuartos › Administrar cuartos › Nuevo cuarto / varios cuartos (puedes crear varios a la vez, por ejemplo A11 a A20), con su fecha Existe desde. El código no lleva el piso."
+    },
+    {
+     "tipo": "li",
+     "texto": "En Administrar cuartos también cambias el piso, el medidor o la fecha de apertura de un cuarto y desactivas los que ya no se usan."
+    },
+    {
+     "tipo": "li",
+     "texto": "Medidores: en Administrar cuartos › Medidores da de alta los medidores nuevos (puede ser sin cuartos todavía) y asígnalos a varios cuartos a la vez. Un cuarto con cargos no cambia de medidor."
+    },
+    {
+     "tipo": "li",
+     "texto": "Actividad: muestra quién hizo qué, con fecha y hora. Revísala cada semana."
+    },
+    {
+     "tipo": "li",
+     "texto": "Con un filtro de edificio o piso activo, Gráficas no muestra utilidad ni gastos generales (no se reparten por edificio); sí ingresos, ocupación, cobranza y luz del edificio."
+    },
+    {
+     "tipo": "li",
      "texto": "Cada mes: descargar el respaldo (JSON y Excel) y guardarlo fuera del repositorio. La app te lo recuerda cuando toca (aviso mensual al entrar y un punto en Más)."
     },
     {
      "tipo": "li",
-     "texto": "En enero: cerrar el año, confirmar la lista de Pronto Pago del año siguiente y descargar el respaldo anual."
+     "texto": "En diciembre: confirmar la lista de Pronto Pago del año siguiente; sin eso no se puede adelantar el pago de enero."
     },
     {
      "tipo": "li",
-     "texto": "Actividad: aquí ves qué registró cada persona (quién, cuándo y qué)."
-    },
-    {
-     "tipo": "li",
-     "texto": "Administrar cuartos: aquí das de alta cuartos nuevos (uno o varios a la vez), cambias su piso, medidor o fecha de apertura y desactivas los que ya no se usan."
-    },
-    {
-     "tipo": "li",
-     "texto": "Medidores: da de alta los medidores nuevos y asígnalos a varios cuartos a la vez."
+     "texto": "En enero: cerrar el año y descargar el respaldo anual."
     },
     {
      "tipo": "aviso",

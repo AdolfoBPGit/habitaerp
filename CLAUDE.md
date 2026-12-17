@@ -13,11 +13,12 @@ PWA de control de rentas de cuartos para estudiantes, en uno o más edificios co
 3. **Fechas como texto `YYYY-MM-DD`.** No uses `new Date('YYYY-MM-DD')` para mostrar fechas (corre un día por la zona horaria). Usa las utilidades de `app.js` (`mesAnio`, `fechaCorta`, `hoyISO`).
 4. **Nunca** pongas en el repositorio llaves `secret` / `service_role`, datos reales de inquilinos, ni scripts `*_PRIVADO.sql`, respaldos `.json` o `.xlsx`.
 5. **Código comentado en español** en las partes importantes: qué hace, de dónde salen los datos y qué regla aplica. Mantén ese estilo.
-6. Si cambias `app.js`, `styles.css` o `index.html`, **sube `VERSION` en `sw.js`** para que los celulares tomen la versión nueva.
+6. Si cambias `app.js`, `styles.css`, `index.html` o `ayuda.js`, **sube `VERSION` en `sw.js`** para que los celulares tomen la versión nueva.
 7. Mobile-first (se usa en Android y laptop), con tema claro/oscuro. Botones de al menos 44 px de alto.
 8. Si falta una vista, función o permiso en la base, **no lo simules en la app**: dilo y pide al propietario el script SQL (se diseña en el chat de Claude).
 9. **Límite de 1,000 filas por consulta** (ajuste "Max rows" de la API de Supabase; corta sin avisar). Toda consulta nueva debe **filtrar** (por mes, año, cuarto, cargo…) **o leer una vista de una fila por periodo** (`v_estado_meses`, `v_metricas_mensuales`…); nunca leer una tabla o vista completa que crezca con los cargos. Toda consulta que lea una lista se envuelve en `conLimite(consulta, "etiqueta")` de `app.js`: si llegan 1,000 filas avisa en pantalla y deja el detalle en la consola. No se sube el límite de la API ni se usa plan de pago; `.range()` solo si no queda otra opción.
    - Aplicado en diciembre 2026: Pagos lee sus meses de `v_estado_meses`; Gastos ofrece "Últimos 24 meses" en lugar del historial completo; Consumo trae solo los últimos 24 meses (promedio previo y alerta no cambian: la vista los calcula sobre todo el historial antes del filtro). Inquilinos (`v_estancias`) y Depósitos (`v_depositos`) siguen sin filtro (≈45 filas por año) y quedan vigilados por `conLimite`.
+10. **Sin push ni merge por cuenta propia:** se trabaja en una rama, se prueba con datos simulados y se entrega la lista de archivos, las pruebas y el mensaje de commit. El commit, el push y la unión a `main` solo con permiso explícito del propietario. Los `Prompt_*.md` nunca se suben. No se toca `config.js` ni llaves; sin dependencias nuevas; el repositorio es público: sin datos personales.
 
 ## Presentación (acordado en diciembre 2026)
 - Los periodos se muestran con **mes completo** ("diciembre 2026") en Cobranza, Registrar pago, Pagos y Cierre de mes. Las gráficas y las tablas anchas conservan el mes abreviado por espacio.
@@ -25,11 +26,11 @@ PWA de control de rentas de cuartos para estudiantes, en uno o más edificios co
 - La tarjeta "Pendientes" de Cobranza muestra la cantidad de cargos y el monto total a la fecha de hoy con recargo incluido (suma de lo que muestra cada tarjeta).
 
 ## Archivos
-`index.html` (estructura) · `app.js` (login, consultas, captura) · `ayuda.js` (textos de la pantalla Ayuda) · `styles.css` · `config.js` · `sw.js` y `manifest.webmanifest` (instalación y arranque) · `icons/` · `docs/` (reglas de negocio .docx).
+`index.html` (estructura) · `app.js` (login, consultas, captura) · `ayuda.js` (textos de la pantalla Ayuda) · `styles.css` · `config.js` · `sw.js` y `manifest.webmanifest` (instalación y arranque) · `icons/` · `docs/`: `HabitaERP_Reglas_de_Negocio.docx` y `HabitaERP Guia del administrador.pdf` (los actualiza y sube el propietario) · `README.md` y `DICCIONARIO_DE_DATOS.md`.
 
 ## Roles
 - **propietario:** todo (gastos, cambio de renta, cierres, respaldo, parámetros, bitácora). Entra con verificación en dos pasos obligatoria (ver "Seguridad").
-- **administrador:** cobranza, pagos, alta de inquilinos y salidas. No ve gastos ni utilidad.
+- **administrador:** cobranza, pagos, adelantar pago, alta de inquilinos, salidas, cambio de cuarto y depósitos (sin liquidar). No ve gastos ni utilidad, ni las pantallas Actividad y Administrar cuartos (cuartos y medidores), que son solo del propietario.
 La app obtiene el rol con `rpc("rol_actual")` y debe ocultar lo que el rol no puede usar (la base lo impide de todos modos).
 
 ## Contrato con la base de datos (Fase 1 · ya en uso)
@@ -149,6 +150,27 @@ Reglas (las aplica la base; muestra sus mensajes con `falla(error)`):
 - **Reenviar desde Pagos:** botón "Enviar recibo" (clase `btn wa`) solo en cargos **pagados de meses no cerrados** (`v_pagos.cerrado = false`). En pendientes y en meses cerrados no aparece.
 - Abre `wa.me` con el ayudante `abrirWhatsApp(telefono_wa, mensaje)` de `app.js` (el mismo de los mensajes de cobro). Si `telefono_wa` es `null`, no abre WhatsApp y avisa que falta un teléfono válido.
 
+### Resumen de la Fase 4 (vigente desde diciembre 2026 · scripts 11 a 15 y OP07)
+Funciones de la base que usa la app y quién puede llamarlas (los errores se muestran tal cual):
+| Función | Quién | Para qué |
+|---|---|---|
+| `fn_actividad`, `fn_actividad_usuarios` | solo propietario | Pantalla Actividad (bitácora en frases, 50 por página) y su filtro de usuario |
+| `fn_siguiente_codigo_cuarto`, `crear_cuartos`, `editar_cuarto`, `eliminar_cuarto` | solo propietario | Administrar cuartos: alta de uno o varios, edición solo de lo que cambió, borrar sin historia |
+| `crear_medidor`, `editar_medidor`, `eliminar_medidor`, `asignar_medidor` | solo propietario | Administrar cuartos › Medidores |
+| `registrar_pago_adelantado` | propietario y administrador | Adelantar pago (solo el mes siguiente) |
+| `fn_mensaje_recibo` | propietario y administrador | Recibo de pago por WhatsApp (el texto lo arma la base) |
+| `ultimo_respaldo` | propietario (al administrador le llega `recordar = false`) | Único recordatorio de respaldo: el mensual |
+
+Vistas de la Fase 4: `v_edificios_pisos`, `v_cuartos_gestion`, `v_medidores_gestion`, `v_pagos_adelantables`, `v_resumen_cobranza_ed`, `v_metricas_mensuales_ed` y `v_gastos_mensual_ed` (solo propietario). Las vistas de listas traen `edificio` y `piso` al final: `v_pagos`, `v_cobranza`, `v_estancias`, `v_depositos`, `v_vigencia_actual` (más `existe_desde`); `v_gastos` y `v_consumo_medidor` solo `edificio` (vacío = gasto general) y `v_gastos.piso` cuando el gasto es de un cuarto. `v_seguimiento_cobranza` **no** las trae.
+
+Reglas que la app respeta:
+- El filtro de edificio y piso **siempre abre en "Todos"**, vuelve a Todos al cambiar de pantalla y no se guarda en el navegador.
+- Con filtro activo **no se muestran utilidad ni gastos generales** (no se reparten por edificio); los **porcentajes se recalculan con las sumas** (nunca se promedian).
+- Los cuartos **"Por abrir"** (`existe_desde` futura) no salen en ningún selector. **El código del cuarto no lleva el piso** (letra del edificio + dos dígitos).
+- El edificio y el número de cuartos salen de la base: nunca un total fijo ni una lista fija de edificios en la app.
+- El recordatorio de respaldo es **solo el mensual** y sale de `ultimo_respaldo().recordar`, sin plazo en el código.
+- Pantallas solo del propietario: **Actividad** y **Administrar cuartos** (cuartos y medidores). **Adelantar pago** lo usan ambos roles.
+
 ### Actividad y edificios (Fase 4 · 4.1 y 4.2 · requiere `11_fase4_actividad_y_edificios.sql`)
 - **Actividad** (menú Más, **solo propietario**; `vistaActividad` en `app.js`, con la misma guarda de rol que las demás pantallas del propietario): la bitácora en frases. **No se lee la tabla `bitacora` directamente.**
   - `rpc("fn_actividad", {p_desde, p_hasta, p_usuario, p_tabla, p_limite, p_desplazar})` → `fecha, fecha_texto (ya en hora de México), usuario_id, usuario_nombre, rol, tabla, operacion, descripcion, cuarto, inquilino, eventos, total_lineas`. Fechas `YYYY-MM-DD` de México, ambas incluidas. `p_limite` siempre **50**; "Cargar más" pide `p_desplazar` = filas ya cargadas y las agrega. Si la base responde "Solo el propietario…", se muestra tal cual.
@@ -218,7 +240,7 @@ Gráficas con SVG/canvas propios o una librería desde CDN con versión fija (cd
 - `rpc("exportar_respaldo")` → JSON con una clave por tabla (`app_config, metodos_pago, medidores, cuartos, parametros, categorias_gasto, inquilinos, estancias, vigencias, pagos, cierres_mes, cierres_mes_fin, gastos, pronto_pago_aprobados, depositos, cobranza_seguimiento, cierres_anio` y `generado_en`). Una sola llamada alimenta **dos descargas**:
   - `respaldo_AAAA-MM-DD.json` (Blob + enlace): es el que sirve para restaurar.
   - `respaldo_AAAA-MM-DD.xlsx`: un libro con una hoja por tabla, para abrir y consultar (no se usa para restaurar). Generarlo en el navegador con SheetJS (`xlsx`) desde CDN con versión fija (jsdelivr o cdnjs), sin compilación. Si la librería no carga, ofrecer al menos el JSON.
-- `rpc("ultimo_respaldo")` → `{fecha, dias, recordar}`: mostrar el recordatorio al propietario cuando `recordar` es true (nunca respaldó o pasaron 30 días; el umbral es el parámetro `dias_recordatorio_respaldo`). Para el administrador siempre llega `false`: no mostrar nada.
+- `rpc("ultimo_respaldo")` → `{fecha, dias, recordar}`: mostrar el recordatorio al propietario cuando `recordar` es true (nunca respaldó o pasaron los días del parámetro `dias_recordatorio_respaldo`; la app no lleva ningún plazo). Para el administrador siempre llega `false`: no mostrar nada.
 - **Solo hay recordatorio mensual** (4.6, diciembre 2026): el aviso al entrar, el punto en "Más" y la tarjeta "Respaldar ahora" salen únicamente de `ultimo_respaldo().recordar`. No hay recordatorio semanal ni se guardan fechas o contadores en el navegador; no pongas plazos en el código.
 - Los archivos de respaldo tienen datos personales: nunca van al repositorio (el `.gitignore` ya excluye `*.json`, `*.xlsx` y `respaldo/`).
 
