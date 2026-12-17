@@ -219,6 +219,7 @@ Gráficas con SVG/canvas propios o una librería desde CDN con versión fija (cd
   - `respaldo_AAAA-MM-DD.json` (Blob + enlace): es el que sirve para restaurar.
   - `respaldo_AAAA-MM-DD.xlsx`: un libro con una hoja por tabla, para abrir y consultar (no se usa para restaurar). Generarlo en el navegador con SheetJS (`xlsx`) desde CDN con versión fija (jsdelivr o cdnjs), sin compilación. Si la librería no carga, ofrecer al menos el JSON.
 - `rpc("ultimo_respaldo")` → `{fecha, dias, recordar}`: mostrar el recordatorio al propietario cuando `recordar` es true (nunca respaldó o pasaron 30 días; el umbral es el parámetro `dias_recordatorio_respaldo`). Para el administrador siempre llega `false`: no mostrar nada.
+- **Solo hay recordatorio mensual** (4.6, diciembre 2026): el aviso al entrar, el punto en "Más" y la tarjeta "Respaldar ahora" salen únicamente de `ultimo_respaldo().recordar`. No hay recordatorio semanal ni se guardan fechas o contadores en el navegador; no pongas plazos en el código.
 - Los archivos de respaldo tienen datos personales: nunca van al repositorio (el `.gitignore` ya excluye `*.json`, `*.xlsx` y `respaldo/`).
 
 ## Orden sugerido de la Fase 2 (acordado)

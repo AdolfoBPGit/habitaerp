@@ -389,7 +389,7 @@ window.AYUDA = {
     },
     {
      "tipo": "li",
-     "texto": "Cada 30 días: descargar el respaldo (JSON y Excel) y guardarlo fuera del repositorio."
+     "texto": "Cada mes: descargar el respaldo (JSON y Excel) y guardarlo fuera del repositorio. La app te lo recuerda cuando toca (aviso mensual al entrar y un punto en Más)."
     },
     {
      "tipo": "li",

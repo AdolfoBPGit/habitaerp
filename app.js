@@ -3700,6 +3700,8 @@ function descargarArchivo(blob, nombre) {
 }
 
 // Consulta si toca respaldar y marca la pestaña "Más" con un punto. Solo para el propietario.
+// Es el ÚNICO recordatorio de respaldo (mensual): lo decide la base con ultimo_respaldo().recordar (el plazo es el
+// parámetro dias_recordatorio_respaldo); la app no guarda fechas ni cuenta días.
 async function revisarRespaldo() {
   if (estado.rol !== "propietario") return;
   const { data, error } = await db.rpc("ultimo_respaldo");
