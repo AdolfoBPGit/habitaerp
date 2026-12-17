@@ -14,7 +14,7 @@
    SECCIONES DE ESTE ARCHIVO
      1. Conexión y estado      4. Cobranza del día
      2. Utilidades             5. Registrar pago
-     3. Sesión y navegación    6. Pagos · Cuartos · Administrar cuartos (Fase 4, solo propietario)
+     3. Sesión y navegación    6. Pagos · Cuartos · Administrar cuartos y medidores (Fase 4, solo propietario)
         (3b. Verificación en dos pasos del propietario)
                                7. Menú "Más" · Gastos · Consumo · Cierre de mes · Pronto Pago
                                   · Inquilinos y estancias · Gráficas · Respaldo (Fase 2)
@@ -51,7 +51,8 @@ estado.graficas = [];
 estado.filtroActividad = null;
 estado.usuariosActividad = null;
 // Administrar cuartos (solo propietario): filtros de la lista de gestión.
-estado.gestCuartos = { edificio: "", estado: "" };
+// vista: "cuartos" o "medidores" (4.4); sinMedidor: filtro que pone el aviso "Hay N cuartos sin medidor".
+estado.gestCuartos = { edificio: "", estado: "", vista: "cuartos", sinMedidor: false };
 // Respaldo: true si la base indica que toca respaldar (ultimo_respaldo.recordar; solo propietario).
 estado.recordarRespaldo = false;
 // Depósitos: filtro de la lista ("pendientes" = pendientes de liquidar) y búsqueda.
@@ -950,7 +951,7 @@ async function detalleCuarto(c) {
 //  editar_cuarto(p_codigo, p_cambios) → p_cambios lleva SOLO lo que cambió (piso, existe_desde, medidor, notas, activo)
 //  eliminar_cuarto(p_codigo) → solo si no tiene historia.
 // Los mensajes de error de la base ya vienen en español: se muestran tal cual dentro del formulario.
-// Medidores: la base solo tiene los de los edificios A y B; darlos de alta es el módulo 4.4 (aquí no se crean).
+// Medidores: se dan de alta y se asignan a varios cuartos en la subpestaña Medidores (sección 6d, módulo 4.4).
 const PISOS_LISTA = [0, 1, 2, 3, 4, 5];
 const nombrePiso = (p) => (Number(p) === 0 ? "Planta baja" : `Piso ${p}`);
 // Colores sobrios por estado (la etiqueta "gris" es nueva en styles.css).
@@ -974,6 +975,8 @@ async function vistaGestionCuartos() {
     $("#contenido").innerHTML = '<p class="vacio">Esta sección es solo del propietario.</p>';
     return;
   }
+  // Subpestaña Medidores (4.4): misma pantalla, misma guarda de rol.
+  if (estado.gestCuartos.vista === "medidores") return vistaGestionMedidores();
   const [lista, cat] = await Promise.all([
     conLimite(db.from("v_cuartos_gestion").select("*").order("codigo"), "Administrar cuartos"),
     catalogosCuartos(),
@@ -981,7 +984,8 @@ async function vistaGestionCuartos() {
   if (lista.error) throw lista.error;
   const todos = lista.data || [];
   const f = estado.gestCuartos;
-  const filas = todos.filter((c) => (!f.edificio || c.edificio === f.edificio) && (!f.estado || c.estado === f.estado));
+  const filas = todos.filter((c) => (!f.edificio || c.edificio === f.edificio) && (!f.estado || c.estado === f.estado)
+    && (!f.sinMedidor || esCuartoSinMedidor(c)));
   // Agrupar por edificio y piso; dentro de cada grupo, por código.
   const grupos = new Map();
   filas.slice()
@@ -996,9 +1000,11 @@ async function vistaGestionCuartos() {
   const ESTADOS = ["Ocupado", "Vacío", "Por abrir", "Inactivo"];
 
   $("#contenido").innerHTML = `
-    <div class="acciones" style="margin-top:0">
-      <button class="btn" id="gc-volver" type="button">‹ Cuartos</button>
+    ${selectorGestion("cuartos")}
+    <div class="acciones">
       <button class="btn primario" id="gc-nuevo" type="button">＋ Nuevo cuarto / varios cuartos</button></div>
+    ${f.sinMedidor ? `<p style="margin:10px 0 0"><span class="etq aviso">Solo cuartos sin medidor</span>
+      <button class="btn texto" id="gc-quitar-sin" type="button">Quitar filtro</button></p>` : ""}
     <div class="filtros" style="margin-top:10px">
       <label>Edificio <select id="gc-f-ed"><option value="">Todos</option>${codigosEd.map((e) =>
         `<option value="${esc(e)}" ${e === f.edificio ? "selected" : ""}>${esc(nombreEd(e))}</option>`).join("")}</select></label>
@@ -1011,7 +1017,9 @@ async function vistaGestionCuartos() {
       <div class="lista" style="margin-top:6px">${g.cuartos.map(filaGestionCuarto).join("")}</div>`).join("")
       || '<p class="vacio">No hay cuartos con esos filtros.</p>'}`;
 
-  $("#gc-volver").onclick = () => irA("cuartos");
+  activarSelectorGestion();
+  const quitarSin = $("#gc-quitar-sin");
+  if (quitarSin) quitarSin.onclick = () => { f.sinMedidor = false; irA("gestioncuartos"); };
   $("#gc-nuevo").onclick = () => modalNuevosCuartos(cat);
   $("#gc-f-ed").onchange = (e) => { f.edificio = e.target.value; irA("gestioncuartos"); };
   $("#gc-f-est").onchange = (e) => { f.estado = e.target.value; irA("gestioncuartos"); };
@@ -1150,6 +1158,7 @@ function modalNuevosCuartos(cat) {
     ok.disabled = false;
     if (error) { err.textContent = error.message || "No se pudieron crear los cuartos."; return; }
     const creados = (data || []).map((c) => c.codigo);
+    estado.catGastos = null; // el formulario de gastos vuelve a leer los cuartos activos
     m.close();
     aviso(creados.length === 1 ? `Se creó 1 cuarto: ${creados[0]}` : `Se crearon ${creados.length} cuartos: ${creados.join(", ")}`);
     irA("gestioncuartos");
@@ -1206,6 +1215,7 @@ function modalEditarCuarto(c, cat) {
     const { error } = await db.rpc("editar_cuarto", { p_codigo: c.codigo, p_cambios: cambios });
     ok.disabled = false;
     if (error) { err.textContent = error.message || "No se pudo guardar."; return; }
+    estado.catGastos = null; // activar/desactivar cambia los cuartos del formulario de gastos
     m.close();
     aviso(`Cuarto ${c.codigo} actualizado`);
     irA("gestioncuartos");
@@ -1222,6 +1232,291 @@ async function eliminarCuarto(c, boton) {
   if (error) return falla(error);
   aviso(`Cuarto ${c.codigo} eliminado`);
   irA("gestioncuartos");
+}
+
+// ---------- 6d. Medidores de luz (solo propietario · Fase 4 · 4.4) ----------
+// Subpestaña "Medidores" de Administrar cuartos: alta (también para edificios sin cuartos todavía, como el C),
+// edición, borrado si no se usan y asignación a varios cuartos de una vez.
+// Lectura: v_medidores_gestion (codigo, edificio, edificio_nombre, notas, cuartos "B11, B12" calculado de
+// cuartos.medidor, num_cuartos, tiene_gastos, se_puede_eliminar), v_cuartos_gestion y edificios.
+// Escritura SOLO por funciones (nunca insert/update/delete directos a medidores ni a cuartos.medidor):
+//  crear_medidor(p_codigo, p_edificio, p_notas) · editar_medidor(p_codigo, p_cambios: solo edificio y/o notas)
+//  eliminar_medidor(p_codigo) · asignar_medidor(p_medidor, p_cuartos[]) (p_medidor null = quitar; todo o nada).
+// Los rangos cuarto_desde / cuarto_hasta de la tabla son solo referencia histórica: aquí no se usan.
+
+// Cuarto activo sin medidor (lo que cuenta el aviso "Hay N cuartos sin medidor").
+const esCuartoSinMedidor = (c) => !c.medidor && c.activo !== false && c.estado !== "Inactivo";
+
+// Subpestañas Cuartos | Medidores de Administrar cuartos, con el botón para volver a la pantalla Cuartos.
+function selectorGestion(vista) {
+  return `<div class="acciones" style="margin-top:0"><button class="btn" id="gc-volver" type="button">‹ Cuartos</button></div>
+    <div class="filtros" style="margin-top:10px">
+      <button class="btn ${vista === "cuartos" ? "primario" : ""}" data-gsub="cuartos" type="button">🛏️ Cuartos</button>
+      <button class="btn ${vista === "medidores" ? "primario" : ""}" data-gsub="medidores" type="button">⚡ Medidores</button></div>`;
+}
+function activarSelectorGestion() {
+  $("#gc-volver").onclick = () => irA("cuartos");
+  $("#contenido").querySelectorAll("[data-gsub]").forEach((b) => b.addEventListener("click", () => {
+    estado.gestCuartos.vista = b.dataset.gsub;
+    irA("gestioncuartos");
+  }));
+}
+
+async function vistaGestionMedidores() {
+  if (estado.rol !== "propietario") {
+    $("#contenido").innerHTML = '<p class="vacio">Esta sección es solo del propietario.</p>';
+    return;
+  }
+  const [med, cua, ed] = await Promise.all([
+    conLimite(db.from("v_medidores_gestion").select("*"), "Medidores · gestión"),
+    conLimite(db.from("v_cuartos_gestion").select("codigo, edificio, piso, piso_nombre, medidor, estado, activo, tiene_historial").order("codigo"), "Medidores · cuartos"),
+    conLimite(db.from("edificios").select("codigo, nombre, activo").order("codigo"), "Edificios"),
+  ]);
+  if (med.error) throw med.error;
+  if (cua.error) throw cua.error;
+  if (ed.error) throw ed.error;
+  const ctx = { medidores: med.data || [], cuartos: cua.data || [], edificios: ed.data || [] };
+  const sinMedidor = ctx.cuartos.filter(esCuartoSinMedidor).length;
+  // Agrupar por edificio, en el orden en que llega la vista (edificio, código).
+  const grupos = new Map();
+  ctx.medidores.forEach((m) => {
+    if (!grupos.has(m.edificio)) grupos.set(m.edificio, { titulo: m.edificio_nombre || "Edificio " + m.edificio, lista: [] });
+    grupos.get(m.edificio).lista.push(m);
+  });
+
+  $("#contenido").innerHTML = `
+    ${selectorGestion("medidores")}
+    ${sinMedidor > 0 ? `<div class="tarjeta" style="border-color: var(--ambar); margin-top:10px">
+      <span class="etq aviso">Aviso</span>
+      <p style="margin:6px 0 0"><b>Hay ${sinMedidor} ${sinMedidor === 1 ? "cuarto" : "cuartos"} sin medidor</b></p>
+      <div class="acciones"><button class="btn" id="gm-ver-sin" type="button">Ver cuáles</button></div></div>` : ""}
+    <div class="acciones"><button class="btn primario" id="gm-nuevo" type="button">＋ Nuevo medidor</button></div>
+    ${[...grupos.values()].map((g) => `
+      <h3 class="gc-grupo">${esc(g.titulo)}</h3>
+      <div class="lista" style="margin-top:6px">${g.lista.map(filaMedidor).join("")}</div>`).join("")
+      || '<p class="vacio">Todavía no hay medidores.</p>'}`;
+
+  activarSelectorGestion();
+  const verSin = $("#gm-ver-sin");
+  // "Ver cuáles": lleva a la lista de cuartos filtrada a los que no tienen medidor.
+  if (verSin) verSin.onclick = () => { Object.assign(estado.gestCuartos, { vista: "cuartos", sinMedidor: true, edificio: "", estado: "" }); irA("gestioncuartos"); };
+  $("#gm-nuevo").onclick = () => modalNuevoMedidor(ctx);
+  const medidor = (cod) => ctx.medidores.find((m) => m.codigo === cod);
+  const cont = $("#contenido");
+  cont.querySelectorAll("[data-gm-editar]").forEach((b) => b.addEventListener("click", () => modalEditarMedidor(medidor(b.dataset.gmEditar), ctx)));
+  cont.querySelectorAll("[data-gm-asignar]").forEach((b) => b.addEventListener("click", () => modalAsignarMedidor(medidor(b.dataset.gmAsignar), ctx)));
+  cont.querySelectorAll("[data-gm-borrar]").forEach((b) => b.addEventListener("click", () => eliminarMedidor(medidor(b.dataset.gmBorrar), b)));
+}
+
+// Fila de un medidor: código, notas y los cuartos que atiende (o "Sin cuartos asignados", estado normal al inicio).
+function filaMedidor(m) {
+  return `<article class="tarjeta">
+    <div><strong>⚡ ${esc(m.codigo)}</strong><br>
+      ${Number(m.num_cuartos) > 0 ? `<span class="suave">Atiende: ${esc(m.cuartos)}</span>` : '<span class="etq gris">Sin cuartos asignados</span>'}
+      ${m.notas ? `<p class="suave act-frase">📝 ${esc(m.notas)}</p>` : ""}</div>
+    <div class="acciones">
+      <button class="btn" data-gm-editar="${esc(m.codigo)}" type="button">Editar</button>
+      <button class="btn" data-gm-asignar="${esc(m.codigo)}" type="button">Asignar cuartos</button>
+      ${m.se_puede_eliminar ? `<button class="btn peligro" data-gm-borrar="${esc(m.codigo)}" type="button">Eliminar</button>` : ""}</div>
+  </article>`;
+}
+
+// Alta de medidor. El edificio puede no tener cuartos todavía (caso del C): el alta funciona igual.
+function modalNuevoMedidor(ctx) {
+  const m = $("#modal");
+  const activos = ctx.edificios.filter((e) => e.activo);
+  if (!activos.length) return aviso("No hay edificios activos.", true);
+  m.innerHTML = `<form method="dialog" id="form-nm">
+    <h2>Nuevo medidor</h2>
+    <label>Edificio <select id="nm-ed">${activos.map((e) => `<option value="${esc(e.codigo)}">${esc(e.nombre || "Edificio " + e.codigo)}</option>`).join("")}</select></label>
+    <label>Código o nombre del medidor <input id="nm-cod" maxlength="40" required autocomplete="off"></label>
+    <label>Notas <textarea id="nm-notas" rows="2" maxlength="500" placeholder="Opcional (por ejemplo, el número de servicio)"></textarea></label>
+    <p class="error" id="nm-error" role="alert"></p>
+    <div class="acciones">
+      <button class="btn primario" id="nm-ok" type="submit">Dar de alta</button>
+      <button class="btn" type="button" id="nm-cancel">Cancelar</button></div>
+  </form>`;
+  m.showModal();
+  $("#nm-cancel").onclick = () => m.close();
+  $("#form-nm").onsubmit = async (e) => {
+    e.preventDefault();
+    const err = $("#nm-error");
+    err.textContent = "";
+    const ed = $("#nm-ed").value, cod = $("#nm-cod").value.trim();
+    if (!cod) { err.textContent = "Escribe el código o nombre del medidor."; return; }
+    if (!confirm(`¿Dar de alta el medidor ${cod} en el edificio ${ed}?`)) return;
+    const ok = $("#nm-ok");
+    ok.disabled = true;
+    const { data, error } = await db.rpc("crear_medidor", { p_codigo: cod, p_edificio: ed, p_notas: $("#nm-notas").value.trim() || null });
+    ok.disabled = false;
+    if (error) { err.textContent = error.message || "No se pudo dar de alta el medidor."; return; }
+    estado.catGastos = null; // el selector de medidor del formulario de gastos debe ver el nuevo
+    irA("gestioncuartos"); // la lista se refresca detrás del aviso
+    const nuevo = { codigo: data?.codigo || cod, edificio: data?.edificio || ed, num_cuartos: 0 };
+    const hayCuartos = ctx.cuartos.some((c) => c.edificio === nuevo.edificio);
+    m.innerHTML = `<h2>✅ Medidor dado de alta</h2>
+      <p>Se dio de alta el medidor <b>${esc(nuevo.codigo)}</b> en el edificio ${esc(nuevo.edificio)}. Aún no tiene cuartos: usa Asignar cuartos cuando sepas a cuáles alimenta.</p>
+      ${hayCuartos ? "" : '<p class="suave">Este edificio todavía no tiene cuartos para asignar.</p>'}
+      <div class="acciones">
+        ${hayCuartos ? '<button class="btn primario" id="nm-asignar" type="button">Asignar cuartos</button>' : ""}
+        <button class="btn" id="nm-cerrar" type="button">Cerrar</button></div>`;
+    $("#nm-cerrar").onclick = () => m.close();
+    const asig = $("#nm-asignar");
+    if (asig) asig.onclick = () => modalAsignarMedidor(nuevo, ctx);
+  };
+}
+
+// Editar: el código es de solo lectura. El edificio solo se puede cambiar sin cuartos ni gastos (la base lo
+// vuelve a revisar). Se envía solo lo que cambió; sin cambios no se llama a la base.
+function modalEditarMedidor(md, ctx) {
+  if (!md) return;
+  const m = $("#modal");
+  const puedeEdificio = Number(md.num_cuartos) === 0 && !md.tiene_gastos;
+  const opcionesEd = ctx.edificios.filter((e) => e.activo || e.codigo === md.edificio);
+  m.innerHTML = `<form method="dialog" id="form-em">
+    <h2>Editar medidor</h2>
+    <label>Código <input value="${esc(md.codigo)}" readonly></label>
+    <label>Edificio <select id="em-ed" ${puedeEdificio ? "" : "disabled"}>${opcionesEd.map((e) =>
+      `<option value="${esc(e.codigo)}" ${e.codigo === md.edificio ? "selected" : ""}>${esc(e.nombre || "Edificio " + e.codigo)}</option>`).join("")}</select></label>
+    ${puedeEdificio ? "" : '<p class="suave" style="margin-top:4px">No se puede cambiar: tiene cuartos o gastos.</p>'}
+    <label>Notas <textarea id="em-notas" rows="2" maxlength="500" placeholder="Opcional">${esc(md.notas || "")}</textarea></label>
+    <p class="error" id="em-error" role="alert"></p>
+    <div class="acciones">
+      <button class="btn primario" id="em-ok" type="submit">Guardar</button>
+      <button class="btn" type="button" id="em-cancel">Cancelar</button></div>
+  </form>`;
+  m.showModal();
+  $("#em-cancel").onclick = () => m.close();
+  $("#form-em").onsubmit = async (e) => {
+    e.preventDefault();
+    const err = $("#em-error");
+    err.textContent = "";
+    const cambios = {};
+    if (puedeEdificio && $("#em-ed").value !== md.edificio) cambios.edificio = $("#em-ed").value;
+    const notas = $("#em-notas").value.trim() || null;
+    if (notas !== (md.notas || null)) cambios.notas = notas; // null vacía las notas
+    if (!Object.keys(cambios).length) return aviso("No hay cambios");
+    const ok = $("#em-ok");
+    ok.disabled = true;
+    const { error } = await db.rpc("editar_medidor", { p_codigo: md.codigo, p_cambios: cambios });
+    ok.disabled = false;
+    if (error) { err.textContent = error.message || "No se pudo guardar."; return; }
+    estado.catGastos = null;
+    m.close();
+    aviso(`Medidor ${md.codigo} actualizado`);
+    irA("gestioncuartos");
+  };
+}
+
+async function eliminarMedidor(md, boton) {
+  if (!md || !md.se_puede_eliminar) return;
+  if (!confirm(`¿Eliminar el medidor ${md.codigo}? No se puede deshacer.`)) return;
+  boton.disabled = true;
+  const { error } = await db.rpc("eliminar_medidor", { p_codigo: md.codigo });
+  boton.disabled = false;
+  if (error) return falla(error);
+  estado.catGastos = null;
+  aviso(`Medidor ${md.codigo} eliminado`);
+  irA("gestioncuartos");
+}
+
+// Asignar cuartos a un medidor: casillas con los cuartos del MISMO edificio, agrupadas por piso.
+// Marcados = los que tendrán este medidor. Los que tienen otro medidor y ya tienen historia se deshabilitan
+// (cambiarlo alteraría el histórico de consumo; la base también lo impide y su mensaje manda).
+// Al guardar: 1) asignar_medidor(medidor, cuartos nuevos) y 2) solo si la 1 salió bien,
+// asignar_medidor(null, cuartos desmarcados que lo tenían).
+function modalAsignarMedidor(md, ctx) {
+  if (!md) return;
+  const m = $("#modal");
+  const edNombre = ctx.edificios.find((e) => e.codigo === md.edificio)?.nombre || "Edificio " + md.edificio;
+  const propios = ctx.cuartos.filter((c) => c.edificio === md.edificio)
+    .sort((a, b) => Number(a.piso) - Number(b.piso) || String(a.codigo).localeCompare(String(b.codigo)));
+  if (!propios.length) {
+    m.innerHTML = `<h2>Medidor ${esc(md.codigo)} · ${esc(edNombre)}</h2>
+      <p class="vacio">Este edificio todavía no tiene cuartos para asignar.</p>
+      <div class="acciones"><button class="btn" id="ga-cerrar" type="button">Cerrar</button></div>`;
+    if (!m.open) m.showModal();
+    $("#ga-cerrar").onclick = () => m.close();
+    return;
+  }
+  const bloqueado = (c) => !!c.medidor && c.medidor !== md.codigo && c.tiene_historial;
+  const pisos = new Map();
+  propios.forEach((c) => {
+    if (!pisos.has(c.piso)) pisos.set(c.piso, { nombre: c.piso_nombre || nombrePiso(c.piso), cuartos: [] });
+    pisos.get(c.piso).cuartos.push(c);
+  });
+  m.innerHTML = `<form method="dialog" id="form-ga">
+    <h2>Medidor ${esc(md.codigo)} · ${esc(edNombre)}</h2>
+    <div class="acciones" style="margin-top:6px">
+      <button class="btn" id="ga-sin" type="button">Marcar sin medidor</button>
+      <button class="btn" id="ga-limpiar" type="button">Limpiar</button></div>
+    ${[...pisos.entries()].map(([p, g]) => `
+      <div class="fila ga-piso"><h3 class="gc-grupo">${esc(g.nombre)}</h3>
+        <button class="btn texto" type="button" data-ga-piso="${esc(p)}">Marcar este piso</button></div>
+      ${g.cuartos.map((c) => `<label class="casilla ga-cuarto">
+        <input type="checkbox" data-ga-c="${esc(c.codigo)}" data-piso="${esc(c.piso)}" ${c.medidor === md.codigo ? "checked" : ""} ${bloqueado(c) ? "disabled" : ""}>
+        <span><b>${esc(c.codigo)}</b> <span class="suave">· ${c.medidor ? "Medidor " + esc(c.medidor) : "Sin medidor"}${c.estado === "Inactivo" || c.estado === "Por abrir" ? " · " + esc(c.estado) : ""}</span>
+          ${bloqueado(c) ? '<br><span class="suave">ya tiene cargos con su medidor</span>' : ""}</span></label>`).join("")}`).join("")}
+    <div class="tarjeta" id="ga-resumen" style="margin-top:12px"></div>
+    <p class="error" id="ga-error" role="alert"></p>
+    <div class="acciones">
+      <button class="btn primario" id="ga-ok" type="submit">Guardar</button>
+      <button class="btn" type="button" id="ga-cancel">Cancelar</button></div>
+  </form>`;
+  if (!m.open) m.showModal();
+  $("#ga-cancel").onclick = () => m.close();
+  const casillas = [...m.querySelectorAll("[data-ga-c]")];
+  const cuarto = (cod) => propios.find((c) => c.codigo === cod);
+  // Cuartos que ganan el medidor (marcados que no lo tenían) y que lo pierden (desmarcados que lo tenían).
+  const calcular = () => ({
+    agregar: casillas.filter((x) => x.checked && cuarto(x.dataset.gaC).medidor !== md.codigo).map((x) => x.dataset.gaC),
+    quitar: casillas.filter((x) => !x.checked && cuarto(x.dataset.gaC).medidor === md.codigo).map((x) => x.dataset.gaC),
+  });
+  const textoResumen = ({ agregar, quitar }) => [
+    agregar.length ? `Se asignará ${md.codigo} a ${agregar.length} ${agregar.length === 1 ? "cuarto" : "cuartos"}: ${agregar.join(", ")}` : "",
+    quitar.length ? `Se le quitará a: ${quitar.join(", ")}` : "",
+  ].filter(Boolean);
+  const pintarResumen = () => {
+    const t = textoResumen(calcular());
+    $("#ga-resumen").innerHTML = t.length ? t.map((x) => `<p style="margin:0">${esc(x)}</p>`).join("") : '<p class="suave" style="margin:0">Sin cambios.</p>';
+  };
+  casillas.forEach((x) => x.addEventListener("change", pintarResumen));
+  // Atajos: solo tocan casillas habilitadas.
+  const marcar = (filtro, valor) => { casillas.filter((x) => !x.disabled && filtro(x)).forEach((x) => { x.checked = valor; }); pintarResumen(); };
+  m.querySelectorAll("[data-ga-piso]").forEach((b) => b.addEventListener("click", () => marcar((x) => x.dataset.piso === b.dataset.gaPiso, true)));
+  // "Marcar sin medidor": los mismos que cuenta el aviso (activos y no inactivos, sin medidor).
+  $("#ga-sin").onclick = () => marcar((x) => esCuartoSinMedidor(cuarto(x.dataset.gaC)), true);
+  $("#ga-limpiar").onclick = () => marcar(() => true, false);
+  pintarResumen();
+
+  $("#form-ga").onsubmit = async (e) => {
+    e.preventDefault();
+    const err = $("#ga-error");
+    err.textContent = "";
+    const r = calcular();
+    if (!r.agregar.length && !r.quitar.length) return aviso("No hay cambios");
+    if (!confirm(textoResumen(r).join("\n") + "\n\n¿Confirmas?")) return;
+    const ok = $("#ga-ok");
+    ok.disabled = true;
+    if (r.agregar.length) {
+      const { error } = await db.rpc("asignar_medidor", { p_medidor: md.codigo, p_cuartos: r.agregar });
+      if (error) { ok.disabled = false; err.textContent = error.message || "No se pudo asignar el medidor."; return; }
+    }
+    if (r.quitar.length) {
+      const { error } = await db.rpc("asignar_medidor", { p_medidor: null, p_cuartos: r.quitar });
+      if (error) {
+        ok.disabled = false;
+        // La asignación (si la hubo) ya quedó guardada; solo falló quitarlo de los desmarcados.
+        err.textContent = (error.message || "No se pudo quitar el medidor.") + (r.agregar.length ? " La asignación a los cuartos nuevos sí se guardó." : "");
+        irA("gestioncuartos");
+        return;
+      }
+    }
+    ok.disabled = false;
+    m.close();
+    aviso(`Medidor ${md.codigo}: cuartos actualizados`);
+    irA("gestioncuartos");
+  };
 }
 
 // ---------- 7a. Menú "Más" ----------

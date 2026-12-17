@@ -215,3 +215,10 @@ td.num, th.num { text-align: right; }
 .etq.gris { background: var(--borde); color: var(--suave); }
 label.casilla { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--txt); font-size: .95rem; }
 label.casilla input { width: 22px; height: 22px; margin: 0; flex: none; }
+
+/* Fase 4 · Medidores (4.4): encabezado de piso con su atajo "Marcar este piso" y casillas de cuartos. */
+.ga-piso { align-items: center; margin-top: 8px; }
+.ga-piso .gc-grupo { margin: 0; }
+label.ga-cuarto { border-bottom: 1px solid var(--borde); align-items: flex-start; padding: 6px 0; }
+label.ga-cuarto input { margin-top: 2px; }
+.ga-piso .btn.texto, #gc-quitar-sin { min-height: 44px; } /* botones de texto con el alto mínimo de 44 px */
