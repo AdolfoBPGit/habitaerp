@@ -25,8 +25,11 @@ Cobranza, Pagos, Cuartos, Inquilinos, Depósitos, Adelantar pago y Gráficas tie
 | Gastos y Consumo (luz por medidor, agua e internet) | Propietario |
 | Cierre de mes y Resumen del año (cierre de año) | Propietario |
 | Actividad: quién registró qué, con fecha y hora | Propietario |
+| Parámetros: recargo, días de gracia, descuento de Pronto Pago, alertas y recordatorio de respaldo (rigen desde hoy; los delicados solo por script) | Propietario |
 | Respaldo (JSON y Excel), con recordatorio mensual | Propietario |
 | Mi cuenta: verificación en dos pasos | Propietario |
+
+La pantalla **Parámetros** (script `16_parametros.sql`) lee la vista `v_parametros_gestion` y usa las funciones `cambiar_parametro`, `fn_historial_parametro` y `fn_parametro_texto`; qué parámetros se pueden editar lo decide la tabla `parametros_catalogo`.
 
 El propietario entra con **verificación en dos pasos** obligatoria (código de una app autenticadora). El administrador entra con correo y contraseña.
 

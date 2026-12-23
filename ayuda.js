@@ -445,7 +445,7 @@ window.AYUDA = {
     },
     {
      "tipo": "li",
-     "texto": "Dar de alta, editar o desactivar cuartos y medidores, y ver la pantalla Actividad."
+     "texto": "Dar de alta, editar o desactivar cuartos y medidores, ver la pantalla Actividad y cambiar los parámetros (recargo, días de gracia, descuento de Pronto Pago)."
     }
    ]
   },
@@ -491,11 +491,15 @@ window.AYUDA = {
     },
     {
      "tipo": "li",
+     "texto": "Parámetros: en Más › Parámetros cambias el recargo, los días de gracia, el monto del descuento de Pronto Pago y otros. La app pide confirmación y el cambio rige desde hoy; el valor anterior queda en el historial. El mes y el día límite del Pronto Pago, la antigüedad y los códigos de país son delicados: se cambian solo por script."
+    },
+    {
+     "tipo": "li",
      "texto": "Con un filtro de edificio o piso activo, Gráficas no muestra utilidad ni gastos generales (no se reparten por edificio); sí ingresos, ocupación, cobranza y luz del edificio."
     },
     {
      "tipo": "li",
-     "texto": "Cada mes: descargar el respaldo (JSON y Excel) y guardarlo fuera del repositorio. La app te lo recuerda cuando toca (aviso mensual al entrar y un punto en Más)."
+     "texto": "Cada mes: descargar el respaldo (JSON y Excel) y guardarlo fuera del repositorio. La app te lo recuerda al entrar y con un punto en Más cuando pasan los días fijados en Más › Parámetros (Días para recordar el respaldo)."
     },
     {
      "tipo": "li",
@@ -533,7 +537,7 @@ window.AYUDA = {
     },
     {
      "tipo": "li",
-     "texto": "El recargo semanal y los días de gracia aplican a los cargos de los meses que empiezan desde hoy: el mes en curso y los anteriores conservan su valor."
+     "texto": "El recargo semanal y los días de gracia aplican a los cargos de los meses que empiezan desde hoy: el mes en curso y los anteriores conservan su valor. Para que cobren desde un mes, cámbialos a más tardar el día 1 de ese mes."
     },
     {
      "tipo": "li",
