@@ -19,7 +19,7 @@
         (3c. Filtro por edificio y piso · Fase 4)
                                7. Menú "Más" · Gastos · Consumo · Cierre de mes · Pronto Pago
                                   · Inquilinos y estancias · Gráficas · Respaldo (Fase 2)
-                                  · Actividad (Fase 4, solo propietario) · Mi cuenta
+                                  · Actividad (Fase 4, solo propietario) · Parámetros (solo propietario) · Mi cuenta
    ===================================================================== */
 
 // ---------- 1. Conexión y estado ----------
@@ -430,7 +430,7 @@ document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("cli
 // Cambia de pestaña y carga su contenido. Cualquier error de consulta se muestra como aviso rojo.
 // Los módulos de la Fase 2 (Gastos, …) se abren desde "Más"; mientras están abiertos se resalta "Más".
 function irA(tab) {
-  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio, ayuda: vistaAyuda, cuenta: vistaCuenta, actividad: vistaActividad, gestioncuartos: vistaGestionCuartos, adelantos: vistaAdelantos };
+  const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio, ayuda: vistaAyuda, cuenta: vistaCuenta, actividad: vistaActividad, parametros: vistaParametros, gestioncuartos: vistaGestionCuartos, adelantos: vistaAdelantos };
   if (!vistas[tab]) tab = "cobranza"; // ruta antigua o desconocida (p. ej. "revision")
   // Al cambiar de pantalla el filtro por edificio y piso regresa a "Todos" (recargar la misma pantalla lo conserva).
   if (tab !== estado.tab) estado.filtroEd = { edificio: "", piso: "" };
@@ -1829,6 +1829,9 @@ const MODULOS = [
   { tab: "cierres", ico: "🔒", titulo: "Cierre de mes", desc: "Cerrar y reabrir meses; foto financiera del cierre", soloPropietario: true },
   // Actividad: la bitácora en frases (rpc fn_actividad). Solo propietario; la vista también revisa el rol.
   { tab: "actividad", ico: "🕒", titulo: "Actividad", desc: "Qué registró cada persona: quién, cuándo y qué", soloPropietario: true },
+  // Parámetros (requiere 16_parametros.sql): cambiar recargo, días de gracia, Pronto Pago, etc. Solo propietario;
+  // la vista también revisa el rol.
+  { tab: "parametros", ico: "⚙️", titulo: "Parámetros", desc: "Recargo, días de gracia, Pronto Pago, alertas y recordatorios", soloPropietario: true },
   // Inquilinos: alta, salida y edición para ambos roles; cambio de renta solo propietario (se oculta el botón).
   { tab: "inquilinos", ico: "👤", titulo: "Inquilinos", desc: "Alta, salida, cambio de renta e historial de estancias", soloPropietario: false },
   // Adelantar pago (4.7): ambos roles. También se abre con el botón "Adelantar pago" de la pestaña Pagos.
@@ -1878,7 +1881,7 @@ const ACT_TABLAS = [
   ["pagos", "Pagos y cargos"], ["vigencias", "Condiciones de renta"], ["gastos", "Gastos"], ["inquilinos", "Inquilinos"],
   ["estancias", "Estancias (entradas y salidas)"], ["cuartos", "Cuartos"], ["edificios", "Edificios"],
   ["categorias_gasto", "Categorías de gasto"], ["cierres_mes", "Cierres de mes"], ["pronto_pago_aprobados", "Pronto Pago"],
-  ["depositos", "Depósitos"], ["cobranza_seguimiento", "Seguimiento de cobranza"], ["cierres_anio", "Cierres de año"],
+  ["depositos", "Depósitos"], ["cobranza_seguimiento", "Seguimiento de cobranza"], ["cierres_anio", "Cierres de año"], ["parametros", "Parámetros"],
 ];
 const filtroActividadInicial = () => ({ desde: diasAtrasISO(30), hasta: hoyISO(), usuario: "", tabla: "" });
 
@@ -1961,6 +1964,191 @@ function tarjetaActividad(a) {
     <p class="act-frase">${esc(a.descripcion)}${n > 1 ? ` <span class="suave">(${esc(n)} cambios)</span>` : ""}</p>
     ${a.cuarto || a.inquilino ? `<div class="act-etqs">${a.cuarto ? `<span class="etq info">${esc(a.cuarto)}</span>` : ""}${a.inquilino ? `<span class="etq aviso">${esc(a.inquilino)}</span>` : ""}</div>` : ""}
   </article>`;
+}
+
+// ---------- 7a-quater. Parámetros (solo propietario · requiere 16_parametros.sql) ----------
+// Cambiar desde la app los parámetros de negocio "no delicados" (recargo, días de gracia, Pronto Pago, alerta de
+// consumo, recordatorio de respaldo…) sin ejecutar scripts. Fuentes (la lógica vive en la base):
+//  · from("v_parametros_gestion") → una fila por parámetro: orden, clave, nombre, grupo, unidad (pesos, dias,
+//    porcentaje, numero), minimo, maximo, solo_enteros, editable, aplica ('mes' u 'hoy'), ayuda, valor,
+//    valor_texto, vigente_desde, valor_anterior, valor_anterior_texto, num_valores.
+//  · rpc cambiar_parametro({p_clave, p_valor}) → {nombre, anterior_texto, nuevo_texto, vigente_desde, aplica, aviso}.
+//    Un cambio SIEMPRE rige desde hoy; la base valida rango, enteros, "sin cambio" y que sea editable.
+//  · rpc fn_historial_parametro({p_clave}) → vigente_desde, vigente_hasta, valor_texto, es_actual, cambiado_por, cambiado_en.
+//  · rpc fn_parametro_texto({p_clave, p_valor}) → el valor con su unidad ("$60", "14 días", "30 %").
+// Los parámetros con editable = false son delicados: solo se cambian por script (la app solo muestra su historial).
+// Porcentajes: la base guarda una fracción (0.30); el usuario escribe 30 y la app lo divide entre 100 al guardar.
+// Las validaciones en pantalla son solo para avisar antes: la base decide y su mensaje se muestra tal cual.
+
+// Valor de la base → número que escribe el usuario (los porcentajes se muestran ×100, con hasta 2 decimales).
+const paramAPantalla = (p, v) => (p.unidad === "porcentaje" ? Math.round(Number(v) * 10000) / 100 : Number(v));
+// Número escrito → valor para la base (30 → 0.3). toFixed quita el ruido de punto flotante (0.07000000000000001).
+const paramABase = (p, n) => (p.unidad === "porcentaje" ? Number((n / 100).toFixed(6)) : n);
+// Texto de un valor con su unidad, solo para la ayuda del rango y como respaldo si fn_parametro_texto falla.
+function paramTexto(p, v) {
+  const n = Number(v);
+  if (p.unidad === "pesos") return dinero(n);
+  if (p.unidad === "dias") return `${n} ${n === 1 ? "día" : "días"}`;
+  if (p.unidad === "porcentaje") return `${paramAPantalla(p, n)} %`;
+  return String(n);
+}
+
+async function vistaParametros() {
+  // Misma guarda que las demás pantallas del propietario: el administrador no la abre ni llamando irA("parametros")
+  // (la base también lo impide: la vista no le devuelve filas y cambiar_parametro responde "Solo el propietario…").
+  if (estado.rol !== "propietario") {
+    $("#contenido").innerHTML = '<p class="vacio">Esta sección es solo del propietario.</p>';
+    return;
+  }
+  const { data, error } = await conLimite(db.from("v_parametros_gestion").select("*").order("orden"), "Parámetros");
+  if (error) throw error;
+  const lista = data || [];
+  // Agrupar por grupo en el orden en que aparecen (la vista ya viene ordenada por "orden").
+  const grupos = new Map();
+  lista.forEach((p) => {
+    const g = p.grupo || "Otros";
+    if (!grupos.has(g)) grupos.set(g, []);
+    grupos.get(g).push(p);
+  });
+  $("#contenido").innerHTML = `
+    <p class="suave">Cada cambio rige <b>desde hoy</b> y queda en Actividad; el valor anterior se conserva en el historial.
+      Los marcados como «Delicado» solo se cambian con un script de base de datos.</p>
+    ${[...grupos.entries()].map(([g, ps]) => `
+      <h3 class="gc-grupo">${esc(g)}</h3>
+      <div class="lista" style="margin-top:6px">${ps.map(filaParametro).join("")}</div>`).join("")
+      || '<p class="vacio">No hay parámetros para mostrar.</p>'}`;
+  const porClave = (k) => lista.find((p) => p.clave === k);
+  const cont = $("#contenido");
+  cont.querySelectorAll("[data-par-cambiar]").forEach((b) => b.addEventListener("click", () => modalCambiarParametro(porClave(b.dataset.parCambiar))));
+  cont.querySelectorAll("[data-par-hist]").forEach((b) => b.addEventListener("click", () => modalHistorialParametro(porClave(b.dataset.parHist))));
+}
+
+// Tarjeta de un parámetro: nombre, valor vigente, desde cuándo, valor anterior y la ayuda en letra chica.
+function filaParametro(p) {
+  return `<article class="tarjeta">
+    <div class="fila"><strong>${esc(p.nombre)}</strong><span class="par-valor">${esc(p.valor_texto || "—")}</span></div>
+    <p class="suave" style="margin:4px 0 0">${p.vigente_desde ? "desde " + esc(fechaNumerica(p.vigente_desde)) : "sin valor vigente"}${p.valor_anterior_texto ? " · antes: " + esc(p.valor_anterior_texto) : ""}</p>
+    ${p.ayuda ? `<p class="suave par-ayuda">${esc(p.ayuda)}</p>` : ""}
+    <div class="acciones">
+      ${p.editable
+        ? `<button class="btn" data-par-cambiar="${esc(p.clave)}" type="button">Cambiar</button>`
+        : '<span class="etq gris">Delicado: solo por script</span>'}
+      <button class="btn" data-par-hist="${esc(p.clave)}" type="button">Historial</button></div>
+  </article>`;
+}
+
+// Hoja "Cambiar": valor actual, campo numérico con su unidad ($ o días) y el rango permitido como ayuda.
+// Al continuar se abre la confirmación en el mismo diálogo (no se usa confirm() del navegador).
+function modalCambiarParametro(p) {
+  if (!p || !p.editable) return;
+  const m = $("#modal");
+  const pct = p.unidad === "porcentaje";
+  const min = Number(p.minimo), max = Number(p.maximo);
+  // Paso del campo: enteros con solo_enteros; si no, decimales (en % hasta centésimas).
+  const paso = p.solo_enteros ? "1" : pct ? "0.01" : "any";
+  const prefijo = p.unidad === "pesos" ? "$" : "";
+  const sufijo = p.unidad === "dias" ? "días" : pct ? "%" : "";
+  m.innerHTML = `<form method="dialog" id="form-par" novalidate>
+    <h2>Cambiar parámetro</h2>
+    <p style="margin:0"><b>${esc(p.nombre)}</b></p>
+    <p class="suave" style="margin:4px 0 0">Valor actual: <b>${esc(p.valor_texto || "—")}</b>${p.vigente_desde ? " (desde " + esc(fechaNumerica(p.vigente_desde)) + ")" : ""}</p>
+    <label>Valor nuevo
+      <span class="campo-unidad">${prefijo ? `<span class="unidad">${prefijo}</span>` : ""}
+        <input type="number" id="par-valor" step="${paso}" inputmode="${p.solo_enteros ? "numeric" : "decimal"}" autocomplete="off" required>
+        ${sufijo ? `<span class="unidad">${sufijo}</span>` : ""}</span></label>
+    <p class="suave" style="margin:4px 0 0">Permitido: de ${esc(paramTexto(p, min))} a ${esc(paramTexto(p, max))}${p.solo_enteros ? ", sin decimales" : ""}.</p>
+    ${p.ayuda ? `<p class="suave par-ayuda">${esc(p.ayuda)}</p>` : ""}
+    <p class="error" id="par-error" role="alert"></p>
+    <div class="acciones">
+      <button class="btn primario" id="par-ok" type="submit">Continuar</button>
+      <button class="btn" type="button" id="par-cancel">Cancelar</button></div>
+  </form>`;
+  if (!m.open) m.showModal();
+  $("#par-valor").focus();
+  $("#par-cancel").onclick = () => m.close();
+  $("#form-par").onsubmit = async (e) => {
+    e.preventDefault();
+    const err = $("#par-error");
+    err.textContent = "";
+    const crudo = $("#par-valor").value.trim();
+    // Revisiones previas (la base las repite y su mensaje manda).
+    if (crudo === "") { err.textContent = "Escribe el valor nuevo."; return; }
+    const escrito = Number(crudo);
+    if (!Number.isFinite(escrito)) { err.textContent = "Escribe un número válido."; return; }
+    if (p.solo_enteros && !Number.isInteger(escrito)) { err.textContent = "Este valor no admite decimales."; return; }
+    const valor = paramABase(p, escrito);
+    if (valor < min || valor > max) { err.textContent = `El valor debe estar entre ${paramTexto(p, min)} y ${paramTexto(p, max)}.`; return; }
+    if (p.valor !== null && p.valor !== undefined && Math.abs(valor - Number(p.valor)) < 1e-9) {
+      err.textContent = `El valor ya es ${p.valor_texto}. No hay cambio que guardar.`; return;
+    }
+    // Texto del valor nuevo con su unidad, tal como lo escribe la base.
+    const ok = $("#par-ok");
+    ok.disabled = true;
+    const { data: txt, error } = await db.rpc("fn_parametro_texto", { p_clave: p.clave, p_valor: valor });
+    ok.disabled = false;
+    if (error) console.error(error); // solo es para mostrar: si falla se usa el texto local
+    confirmarCambioParametro(p, valor, (typeof txt === "string" && txt) || paramTexto(p, valor));
+  };
+}
+
+// Confirmación propia (no confirm()): explica desde cuándo aplica y que queda en Actividad e historial.
+function confirmarCambioParametro(p, valor, nuevoTexto) {
+  const m = $("#modal");
+  const aplica = p.aplica === "mes"
+    ? "Aplica a los cargos de los meses que empiezan desde hoy. El mes en curso y los anteriores conservan su valor."
+    : "Aplica desde hoy.";
+  m.innerHTML = `<form method="dialog" id="form-par-conf">
+    <h2>Confirmar cambio</h2>
+    <p>¿Seguro que quieres cambiar «${esc(p.nombre)}» de <b>${esc(p.valor_texto || "—")}</b> a <b>${esc(nuevoTexto)}</b>?</p>
+    <p>${esc(aplica)}</p>
+    <p class="suave">El cambio queda registrado en Actividad y el valor anterior se conserva en el historial.</p>
+    ${p.clave === "descuento_pronto_pago" ? '<p class="suave">Los Pronto Pago ya confirmados conservan el monto con el que se confirmaron.</p>' : ""}
+    <p class="error" id="parc-error" role="alert"></p>
+    <div class="acciones">
+      <button class="btn primario" id="parc-ok" type="submit">Sí, cambiar</button>
+      <button class="btn" type="button" id="parc-cancel">Cancelar</button></div>
+  </form>`;
+  if (!m.open) m.showModal();
+  $("#parc-cancel").onclick = () => m.close();
+  $("#form-par-conf").onsubmit = async (e) => {
+    e.preventDefault();
+    const err = $("#parc-error");
+    err.textContent = "";
+    const ok = $("#parc-ok"), cancel = $("#parc-cancel");
+    ok.disabled = true; cancel.disabled = true; // evita doble envío mientras guarda
+    ok.textContent = "Guardando…";
+    const { data, error } = await db.rpc("cambiar_parametro", { p_clave: p.clave, p_valor: valor });
+    ok.disabled = false; cancel.disabled = false;
+    ok.textContent = "Sí, cambiar";
+    if (error) { err.textContent = error.message || "No se pudo cambiar el parámetro."; return; }
+    m.close();
+    aviso(data?.aviso || "Parámetro actualizado");
+    irA("parametros"); // recarga solo esta lista
+  };
+}
+
+// Historial de un parámetro (también para los delicados): valor, periodo en que rigió y quién lo cambió.
+async function modalHistorialParametro(p) {
+  if (!p) return;
+  const m = $("#modal");
+  m.innerHTML = `<h2>Historial · ${esc(p.nombre)}</h2><p class="vacio">Cargando…</p>`;
+  if (!m.open) m.showModal();
+  const { data, error } = await conLimite(db.rpc("fn_historial_parametro", { p_clave: p.clave }), "Historial de parámetro");
+  const filas = data || [];
+  const periodo = (h) => h.es_actual
+    ? `desde ${fechaNumerica(h.vigente_desde)}`
+    : h.vigente_hasta ? `del ${fechaNumerica(h.vigente_desde)} al ${fechaNumerica(h.vigente_hasta)}` : `desde ${fechaNumerica(h.vigente_desde)}`;
+  m.innerHTML = `<h2>Historial · ${esc(p.nombre)}</h2>
+    ${error ? `<p class="error" role="alert">${esc(error.message || "No se pudo leer el historial.")}</p>`
+      : filas.length ? `<div class="lista" style="margin-top:6px">${filas.map((h) => `
+        <div class="tarjeta">
+          <div class="fila"><strong>${esc(h.valor_texto || "—")}</strong>${h.es_actual ? '<span class="etq ok">Vigente</span>' : ""}</div>
+          <p class="suave" style="margin:4px 0 0">${esc(periodo(h))}</p>
+          ${h.cambiado_por || h.cambiado_en ? `<p class="suave" style="margin:2px 0 0">Cambió: ${esc(h.cambiado_por || "—")}${h.cambiado_en ? " · " + esc(fechaHora(h.cambiado_en)) : ""}</p>` : ""}
+        </div>`).join("")}</div>`
+      : '<p class="vacio">Sin historial.</p>'}
+    <div class="acciones"><button class="btn" id="parh-cerrar" type="button">Cerrar</button></div>`;
+  $("#parh-cerrar").onclick = () => m.close();
 }
 
 // ---------- 7a-bis. Mi cuenta (solo propietario) ----------

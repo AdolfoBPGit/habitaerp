@@ -1,7 +1,7 @@
 // Contenido de la pantalla Ayuda (texto plano: la app lo escapa con esc()).
 // Cada sección trae roles: se muestra solo a esos roles. Fuente: la misma de la guía en PDF.
 window.AYUDA = {
- "version": "2026-12-16",
+ "version": "2026-12-23",
  "secciones": [
   {
    "id": "empezar",
@@ -508,6 +508,44 @@ window.AYUDA = {
     {
      "tipo": "aviso",
      "texto": "Los respaldos tienen datos personales. Nunca los subas a GitHub."
+    }
+   ]
+  },
+  {
+   "id": "parametros",
+   "titulo": "Parámetros",
+   "icono": "⚙️",
+   "roles": [
+    "propietario"
+   ],
+   "bloques": [
+    {
+     "tipo": "p",
+     "texto": "En Más › Parámetros cambias los valores de negocio sin scripts: recargo por semana de atraso, días de gracia, días para deuda antigua y para dar seguimiento, máximo de días de una promesa, descuento de Pronto Pago, alerta de consumo de luz, días para recordar el respaldo y los cargos de referencia."
+    },
+    {
+     "tipo": "li",
+     "texto": "Toca Cambiar, escribe el valor nuevo (los porcentajes como número: 30 para 30 %) y confirma. El rango permitido aparece debajo del campo."
+    },
+    {
+     "tipo": "li",
+     "texto": "Todo cambio rige desde hoy. No se pueden programar fechas futuras."
+    },
+    {
+     "tipo": "li",
+     "texto": "El recargo semanal y los días de gracia aplican a los cargos de los meses que empiezan desde hoy: el mes en curso y los anteriores conservan su valor."
+    },
+    {
+     "tipo": "li",
+     "texto": "Un cambio del descuento de Pronto Pago no toca los Pronto Pago ya confirmados: conservan el monto con el que se confirmaron."
+    },
+    {
+     "tipo": "li",
+     "texto": "Historial muestra los valores anteriores, desde cuándo rigieron y quién los cambió. Cada cambio también aparece en Actividad."
+    },
+    {
+     "tipo": "aviso",
+     "texto": "Los parámetros delicados (mes del descuento, día límite y antigüedad del Pronto Pago, códigos de país) aparecen como «Delicado: solo por script»: solo se cambian con un script de base de datos."
     }
    ]
   },

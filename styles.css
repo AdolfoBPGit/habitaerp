@@ -230,3 +230,11 @@ label.ga-cuarto input { margin-top: 2px; }
 .filtro-activo .etq { font-size: .85rem; padding: 3px 10px; }
 #fe-quitar { min-height: 44px; }
 .nota-ed { margin: 0 0 12px; }
+
+/* Parámetros (solo propietario): valor vigente destacado, ayuda en letra chica y campo numérico con su unidad
+   ($ antes, días o % después). */
+.par-valor { font-size: 1.15rem; font-weight: 700; color: var(--txt); white-space: nowrap; }
+.par-ayuda { font-size: .8rem; margin: 6px 0 0; }
+.campo-unidad { display: flex; align-items: center; gap: 8px; }
+.campo-unidad input { flex: 1; min-height: 44px; }
+.campo-unidad .unidad { color: var(--txt); font-size: 1rem; font-weight: 600; margin-top: 4px; }

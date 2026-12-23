@@ -30,7 +30,7 @@ PWA de control de rentas de cuartos para estudiantes, en uno o más edificios co
 
 ## Roles
 - **propietario:** todo (gastos, cambio de renta, cierres, respaldo, parámetros, bitácora). Entra con verificación en dos pasos obligatoria (ver "Seguridad").
-- **administrador:** cobranza, pagos, adelantar pago, alta de inquilinos, salidas, cambio de cuarto y depósitos (sin liquidar). No ve gastos ni utilidad, ni las pantallas Actividad y Administrar cuartos (cuartos y medidores), que son solo del propietario.
+- **administrador:** cobranza, pagos, adelantar pago, alta de inquilinos, salidas, cambio de cuarto y depósitos (sin liquidar). No ve gastos ni utilidad, ni las pantallas Actividad, Parámetros y Administrar cuartos (cuartos y medidores), que son solo del propietario.
 La app obtiene el rol con `rpc("rol_actual")` y debe ocultar lo que el rol no puede usar (la base lo impide de todos modos).
 
 ## Contrato con la base de datos (Fase 1 · ya en uso)
@@ -169,13 +169,13 @@ Reglas que la app respeta:
 - Los cuartos **"Por abrir"** (`existe_desde` futura) no salen en ningún selector. **El código del cuarto no lleva el piso** (letra del edificio + dos dígitos).
 - El edificio y el número de cuartos salen de la base: nunca un total fijo ni una lista fija de edificios en la app.
 - El recordatorio de respaldo es **solo el mensual** y sale de `ultimo_respaldo().recordar`, sin plazo en el código.
-- Pantallas solo del propietario: **Actividad** y **Administrar cuartos** (cuartos y medidores). **Adelantar pago** lo usan ambos roles.
+- Pantallas solo del propietario: **Actividad**, **Parámetros** (script 16) y **Administrar cuartos** (cuartos y medidores). **Adelantar pago** lo usan ambos roles.
 
 ### Actividad y edificios (Fase 4 · 4.1 y 4.2 · requiere `11_fase4_actividad_y_edificios.sql`)
 - **Actividad** (menú Más, **solo propietario**; `vistaActividad` en `app.js`, con la misma guarda de rol que las demás pantallas del propietario): la bitácora en frases. **No se lee la tabla `bitacora` directamente.**
   - `rpc("fn_actividad", {p_desde, p_hasta, p_usuario, p_tabla, p_limite, p_desplazar})` → `fecha, fecha_texto (ya en hora de México), usuario_id, usuario_nombre, rol, tabla, operacion, descripcion, cuarto, inquilino, eventos, total_lineas`. Fechas `YYYY-MM-DD` de México, ambas incluidas. `p_limite` siempre **50**; "Cargar más" pide `p_desplazar` = filas ya cargadas y las agrega. Si la base responde "Solo el propietario…", se muestra tal cual.
   - `rpc("fn_actividad_usuarios")` → `usuario_id, nombre, rol` para el filtro Usuario.
-  - Filtros: Desde/Hasta (últimos 30 días por omisión), Usuario, Qué (`p_tabla`: pagos, vigencias, gastos, inquilinos, estancias, cuartos, edificios, categorias_gasto, cierres_mes, pronto_pago_aprobados, depositos, cobranza_seguimiento, cierres_anio). Solo lectura. `descripcion`, `cuarto`, `inquilino` y `usuario_nombre` son texto escrito por personas: siempre con `esc()`.
+  - Filtros: Desde/Hasta (últimos 30 días por omisión), Usuario, Qué (`p_tabla`: pagos, vigencias, gastos, inquilinos, estancias, cuartos, edificios, categorias_gasto, cierres_mes, pronto_pago_aprobados, depositos, cobranza_seguimiento, cierres_anio, parametros). Solo lectura. `descripcion`, `cuarto`, `inquilino` y `usuario_nombre` son texto escrito por personas: siempre con `esc()`.
 - **Edificios y pisos** (Cuartos, ambos roles, solo consulta): bloque leído de `from("v_edificios_pisos")` → `edificio, edificio_nombre, piso, piso_nombre, cuartos, ocupados, vacios, por_abrir, abre_el, primer_cuarto, ultimo_cuarto` (en el orden de la vista; "Por abrir" solo si es mayor que 0). `v_vigencia_actual` trae además `edificio, piso, existe_desde`; la lista de cuartos muestra el piso ("PB" / "Piso N"). Sin formularios de alta o edición de edificios ni cuartos (módulo 4.3).
 - **Administrar cuartos** (Fase 4 · 4.3 · requiere `12_fase4_alta_cuartos.sql`; **solo propietario**; botón "Administrar cuartos" en Cuartos → `vistaGestionCuartos`, con la misma guarda de rol). Lista de `from("v_cuartos_gestion")` (`codigo, edificio, edificio_nombre, piso, piso_nombre, medidor, existe_desde, activo, notas, estado ('Ocupado','Vacío','Por abrir','Inactivo'), inquilino, tiene_historial`) agrupada por edificio y piso, con filtros de edificio y estado. Catálogos: `from("edificios")` (`codigo, nombre, activo, existe_desde`) y `from("medidores")`.
   - **Toda escritura por funciones** (nunca `insert`/`update`/`delete` directos a `cuartos`): `rpc("fn_siguiente_codigo_cuarto", {p_edificio})` → `'A11'` (precarga el número inicial); `rpc("crear_cuartos", {p_edificio, p_piso, p_numero_desde, p_numero_hasta, p_existe_desde, p_medidor, p_notas})` (todo o nada; `p_numero_hasta` null = uno; máximo 30 por lote; números 1 a 99; `p_existe_desde` obligatoria); `rpc("editar_cuarto", {p_codigo, p_cambios})` con **solo** las llaves que cambiaron (`piso`, `existe_desde`, `medidor`, `notas`, `activo`; sin cambios no se llama a la base); `rpc("eliminar_cuarto", {p_codigo})` solo si `tiene_historial` es false.
@@ -243,6 +243,20 @@ Gráficas con SVG/canvas propios o una librería desde CDN con versión fija (cd
 - `rpc("ultimo_respaldo")` → `{fecha, dias, recordar}`: mostrar el recordatorio al propietario cuando `recordar` es true (nunca respaldó o pasaron los días del parámetro `dias_recordatorio_respaldo`; la app no lleva ningún plazo). Para el administrador siempre llega `false`: no mostrar nada.
 - **Solo hay recordatorio mensual** (4.6, diciembre 2026): el aviso al entrar, el punto en "Más" y la tarjeta "Respaldar ahora" salen únicamente de `ultimo_respaldo().recordar`. No hay recordatorio semanal ni se guardan fechas o contadores en el navegador; no pongas plazos en el código.
 - Los archivos de respaldo tienen datos personales: nunca van al repositorio (el `.gitignore` ya excluye `*.json`, `*.xlsx` y `respaldo/`).
+
+### Parámetros (solo propietario · requiere `16_parametros.sql`)
+Pantalla "Parámetros" (menú Más, **solo propietario**; `vistaParametros` en `app.js`, sección 7a-quater, con la misma guarda de rol que Actividad). Cambia los parámetros de negocio sin scripts.
+| Uso | Llamada |
+|---|---|
+| Lista | `from("v_parametros_gestion").order("orden")` → `orden, clave, nombre, grupo, unidad ('pesos','dias','porcentaje','numero'), minimo, maximo, solo_enteros, editable, aplica ('mes','hoy'), ayuda, valor, valor_texto, vigente_desde, valor_anterior, valor_anterior_texto, num_valores` |
+| Cambiar | `rpc("cambiar_parametro", {p_clave, p_valor})` → `{nombre, anterior_texto, nuevo_texto, vigente_desde, aplica, aviso}` |
+| Historial | `rpc("fn_historial_parametro", {p_clave})` → `vigente_desde, vigente_hasta, valor_texto, es_actual, cambiado_por, cambiado_en` |
+| Texto con unidad | `rpc("fn_parametro_texto", {p_clave, p_valor})` → `"$60"`, `"14 días"`, `"30 %"` |
+Tabla `parametros_catalogo` (nombre, grupo, unidad, rango, `editable`, `aplica`, `ayuda` de cada parámetro): la lee la vista; para pasar un parámetro a la pantalla o quitarlo basta un `UPDATE` a esa tabla, sin tocar la app.
+- **Los parámetros delicados no se editan desde la app** (`editable = false`: mes del descuento, día límite y antigüedad del Pronto Pago, códigos de país, día de pago): se muestran con la etiqueta "Delicado: solo por script" y solo el botón Historial.
+- Todo cambio rige **desde hoy** (no hay fechas futuras). `aplica = 'mes'` (recargo semanal, días de gracia): aplica a los cargos de los meses que empiezan desde hoy. `aplica = 'hoy'`: rige desde que se guarda.
+- `porcentaje` se guarda como fracción (0.30): el usuario escribe 30 y la app manda 0.3; el rango se muestra en %. `solo_enteros` no admite decimales. Las validaciones en pantalla (vacío, fuera de rango, igual al actual) solo avisan antes: la base decide y su mensaje se muestra tal cual.
+- Confirmación en un diálogo propio (no `confirm()`); tras guardar, aviso con el `aviso` de la base y se recarga solo la lista. Cada cambio aparece en Actividad (filtro "Parámetros", `p_tabla = 'parametros'`).
 
 ## Orden sugerido de la Fase 2 (acordado)
 1. Gastos · 2. Medidores · 3. Cierre y reapertura de mes · 4. Pronto Pago · 5. Alta y edición de inquilinos y estancias · 6. Gráficas y métricas · 7. Respaldo.
