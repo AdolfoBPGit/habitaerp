@@ -1,5 +1,6 @@
 :root {
-  --bg: #f4f6f8; --card: #ffffff; --txt: #0f172a; --suave: #64748b; --borde: #e2e8f0;
+  --bg: #f4f6f8; --card: #ffffff; --txt: #0f172a; --suave: #5b6778; --borde: #e2e8f0;
+  --borde-campo: #8391a5; /* borde de campos: ≥ 3:1 contra tarjeta y fondo (revisión de diseño G4) */
   --verde: #0f766e; --verde-claro: #ccfbf1; --rojo: #b91c1c; --rojo-claro: #fee2e2;
   --ambar: #b45309; --ambar-claro: #fef3c7; --azul: #1d4ed8; --azul-claro: #dbeafe;
   --sombra: 0 1px 2px rgba(15, 23, 42, .08);
@@ -7,6 +8,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #0b1220; --card: #131c2e; --txt: #e5e7eb; --suave: #94a3b8; --borde: #243049;
+    --borde-campo: #5a6b8a;
     --verde: #2dd4bf; --verde-claro: #0f3d3a; --rojo: #fca5a5; --rojo-claro: #4c1d1d;
     --ambar: #fcd34d; --ambar-claro: #45310d; --azul: #93c5fd; --azul-claro: #1e2f55;
     --sombra: none;
@@ -48,7 +50,10 @@ h1, h2, h3 { margin: 0; }
 .barra-prog { height: 8px; border-radius: 99px; background: var(--borde); overflow: hidden; margin-top: 6px; }
 .barra-prog i { display: block; height: 100%; background: var(--verde); }
 
-.etq { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: .75rem; font-weight: 600; }
+.etq { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: .75rem; font-weight: 600; white-space: nowrap; }
+/* Etiqueta sola en su renglón (motivos de Adelantar pago) y etiquetas de Actividad: texto libre que puede ser largo,
+   así que sí baja de renglón para no provocar desplazamiento horizontal. */
+p > .etq:only-child, .act-etqs .etq { white-space: normal; max-width: 100%; }
 .etq.ok { background: var(--verde-claro); color: var(--verde); }
 .etq.mal { background: var(--rojo-claro); color: var(--rojo); }
 .etq.aviso { background: var(--ambar-claro); color: var(--ambar); }
@@ -58,7 +63,8 @@ h1, h2, h3 { margin: 0; }
   padding: 10px 14px; font-size: .95rem; cursor: pointer; min-height: 44px; }
 .btn.primario { background: var(--verde); border-color: var(--verde); color: #fff; font-weight: 600; }
 @media (prefers-color-scheme: dark) { .btn.primario { color: #062925; } }
-.btn.wa { background: #16a34a; border-color: #16a34a; color: #fff; text-decoration: none; display: inline-flex; align-items: center; }
+.btn.wa { background: #15803d; border-color: #15803d; color: #fff; text-decoration: none; display: inline-flex; align-items: center; }
+.btn.wa:hover:not([disabled]), .btn.wa:active:not([disabled]) { background: #166534; border-color: #166534; } /* más oscuro: el contraste solo sube */
 .btn.texto { border: 0; background: none; color: var(--verde); min-height: 36px; padding: 6px 8px; }
 a.btn { text-decoration: none; display: inline-flex; align-items: center; } /* enlaces con forma de botón */
 .btn[disabled] { opacity: .5; cursor: default; }
@@ -66,7 +72,7 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; } /* e
 label { display: block; font-size: .85rem; color: var(--suave); margin-top: 12px; }
 textarea { font: inherit; resize: vertical; }
 input, select, textarea { width: 100%; margin-top: 4px; padding: 10px; font-size: 1rem; border-radius: 10px;
-  border: 1px solid var(--borde); background: var(--bg); color: var(--txt); min-height: 44px; }
+  border: 1px solid var(--borde-campo); background: var(--bg); color: var(--txt); min-height: 44px; }
 .filtros { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .filtros label { margin-top: 0; }
 /* Pagos: el selector Mes toma el ancho que necesita el mes completo ("septiembre 2026"); el buscador, el resto */
@@ -186,6 +192,10 @@ tr.cambio td { color: var(--ambar); background: var(--ambar-claro); font-weight:
 dialog { border: 0; border-radius: 16px; padding: 18px; width: min(92vw, 460px); max-height: 88dvh; overflow: auto;
   background: var(--card); color: var(--txt); }
 dialog::backdrop { background: rgba(15, 23, 42, .5); }
+@media (prefers-color-scheme: dark) {
+  dialog { border: 1px solid #3a4a6b; } /* separa la ventana del fondo oscurecido (revisión G10) */
+  dialog::backdrop { background: rgba(0, 0, 0, .72); }
+}
 #aviso { position: fixed; left: 50%; bottom: calc(88px + env(safe-area-inset-bottom)); transform: translateX(-50%);
   background: #0f172a; color: #fff; padding: 10px 16px; border-radius: 10px; max-width: 90vw; z-index: 20;
   opacity: 0; pointer-events: none; transition: opacity .2s; }
@@ -212,7 +222,8 @@ td.num, th.num { text-align: right; }
 /* Fase 4 · Administrar cuartos (solo propietario): encabezados por edificio y piso, etiqueta "Inactivo"
    y casillas de 44 px de alto (Desde siempre, Activo). */
 .gc-grupo { margin: 16px 0 0; font-size: 1rem; }
-.etq.gris { background: var(--borde); color: var(--suave); }
+.etq.gris { background: var(--borde); color: #475569; }
+@media (prefers-color-scheme: dark) { .etq.gris { color: var(--suave); } }
 label.casilla { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--txt); font-size: .95rem; }
 label.casilla input { width: 22px; height: 22px; margin: 0; flex: none; }
 
