@@ -1151,14 +1151,19 @@ function bloqueEdificios(r) {
   if (r.error) return `<article class="tarjeta" style="margin-top:10px"><h3>🏢 Edificios y pisos</h3><p class="error">${esc(r.error.message || "No se pudo leer la vista de edificios.")}</p></article>`;
   const filas = r.data || [];
   if (!filas.length) return "";
-  return `<article class="tarjeta edificios" style="margin-top:10px"><h3>🏢 Edificios y pisos</h3>
+  // Desplegable (revisión de diseño Q1): cerrado por omisión en el celular (< 600 px) y abierto en pantallas anchas.
+  // El resumen de la línea del título suma las filas de la vista (mismos datos y palabras que cada renglón).
+  const abierto = window.matchMedia("(min-width: 600px)").matches ? " open" : "";
+  const suma = (k) => filas.reduce((t, e) => t + Number(e[k] || 0), 0);
+  return `<details class="tarjeta edificios" style="margin-top:10px"${abierto}>
+    <summary><h3>🏢 Edificios y pisos</h3><span class="suave edif-resumen">${suma("cuartos")} cuartos · ${suma("ocupados")} ocupados · ${suma("vacios")} vacíos</span></summary>
     ${filas.map((e) => `<div class="fila edif-fila">
       <div><b>${esc(e.edificio_nombre || e.edificio)} · ${esc(e.piso_nombre)}</b>
         ${Number(e.por_abrir) > 0 ? `<br><span class="suave">Por abrir: ${esc(e.por_abrir)}${e.abre_el ? ` (a partir del ${fechaLarga(e.abre_el)})` : ""}</span>` : ""}</div>
       ${Number(e.cuartos) > 0 ? `<div class="edif-num"><span>${esc(e.cuartos)} cuartos</span>
         <span class="etq ok">${esc(e.ocupados)} ocupados</span>
         <span class="etq aviso">${esc(e.vacios)} vacíos</span></div>` : ""}</div>`).join("")}
-  </article>`;
+  </details>`;
 }
 
 // Fase 4: v_vigencia_actual trae además edificio, piso (0 = planta baja) y existe_desde. El bloque

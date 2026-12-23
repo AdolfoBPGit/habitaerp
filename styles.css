@@ -37,7 +37,7 @@ h1, h2, h3 { margin: 0; }
   border-radius: 50%; background: var(--ambar); border: 2px solid var(--card); }
 
 .tarjeta { background: var(--card); border: 1px solid var(--borde); border-radius: 12px; padding: 14px; box-shadow: var(--sombra); }
-.lista { display: grid; gap: 10px; margin-top: 12px; }
+.lista { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 12px; } /* minmax: una tarjeta nunca ensancha la página */
 .fila { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
 .fila + .fila { margin-top: 6px; }
 .monto { font-weight: 700; font-size: 1.1rem; white-space: nowrap; }
@@ -50,10 +50,10 @@ h1, h2, h3 { margin: 0; }
 .barra-prog { height: 8px; border-radius: 99px; background: var(--borde); overflow: hidden; margin-top: 6px; }
 .barra-prog i { display: block; height: 100%; background: var(--verde); }
 
-.etq { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: .75rem; font-weight: 600; white-space: nowrap; }
-/* Etiqueta sola en su renglón (motivos de Adelantar pago) y etiquetas de Actividad: texto libre que puede ser largo,
-   así que sí baja de renglón para no provocar desplazamiento horizontal. */
-p > .etq:only-child, .act-etqs .etq { white-space: normal; max-width: 100%; }
+.etq { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: .75rem; font-weight: 600; }
+/* Etiqueta de estado en la columna derecha de una tarjeta (Pagado, Debe, Por liquidar, Ocupado…): no se parte en dos
+   renglones. Las demás etiquetas (motivos, Actividad, Aprobado con fecha) sí bajan de renglón si no caben. */
+.fila > :last-child > .etq, .fila > .etq:last-child { white-space: nowrap; }
 .etq.ok { background: var(--verde-claro); color: var(--verde); }
 .etq.mal { background: var(--rojo-claro); color: var(--rojo); }
 .etq.aviso { background: var(--ambar-claro); color: var(--ambar); }
@@ -156,7 +156,7 @@ tr.alerta td { color: var(--rojo); background: var(--rojo-claro); font-weight: 6
 /* Pronto Pago: 12 casillas, una por mes evaluado */
 .pp-meses { display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; margin-top: 8px; }
 .pp-mes { text-align: center; border-radius: 6px; padding: 2px 0; background: var(--bg); font-weight: 700; line-height: 1.1; }
-.pp-mes small { display: block; font-size: .6rem; font-weight: 400; color: var(--suave); }
+.pp-mes small { display: block; font-size: .75rem; font-weight: 400; color: var(--suave); }
 .pp-mes.ok { background: var(--verde-claro); color: var(--verde); }
 .pp-mes.mal { background: var(--rojo-claro); color: var(--rojo); }
 .pp-mes.aviso { background: var(--ambar-claro); color: var(--ambar); }
@@ -259,3 +259,37 @@ label.ga-cuarto input { margin-top: 2px; }
 .acciones:has(> [data-salida]) { display: grid; grid-template-columns: 1fr 1fr; }
 .acciones:has(> [data-salida]) > .btn { width: 100%; min-width: 0; }
 .acciones:has(> [data-salida]) > [data-salida]:nth-child(odd) { grid-column: 1 / -1; }
+
+/* ---------- Revisión de diseño · Lote 3: celular (filtros, tablas y espacio) ---------- */
+/* G16 · Filtros con buscador (Pagos, Depósitos, Historial de Inquilinos): en pantallas angostas cada control ocupa
+   todo el ancho para que se lea la opción elegida ("Pendientes de liquidar") y el texto del buscador. */
+@media (max-width: 480px) {
+  .filtros:has(#f-cuarto, #dep-q, #inq-q) { grid-template-columns: 1fr; }
+}
+/* K1 · Tablas con desplazamiento horizontal (Consumo, foto de Cierre de mes, Resumen del año y "Ver tabla" de
+   Gráficas): la primera columna (Mes / concepto) queda fija al desplazar, con fondo sólido y una línea de separación.
+   Los renglones marcados (alerta, cambio después del cierre) conservan su color en esa celda. */
+.tabla-scroll th:first-child, .tabla-scroll td:first-child {
+  position: sticky; left: 0; z-index: 1; background: var(--card); box-shadow: inset -1px 0 0 var(--borde); padding-right: 8px; }
+.tabla-scroll tr.alerta td:first-child { background: var(--rojo-claro); }
+.tabla-scroll tr.cambio td:first-child { background: var(--ambar-claro); }
+/* C1 · Tarjetas de números de Cobranza más compactas en el celular (mismo contenido y formato). */
+@media (max-width: 480px) {
+  #sin-cargo + .kpis { gap: 8px; }
+  #sin-cargo + .kpis .kpi { padding: 9px 10px; }
+  #sin-cargo + .kpis .kpi b { font-size: 1.15rem; }
+}
+/* PP1 · Pronto Pago: casillas de meses en 6 × 2 cuando el ancho es menor de 400 px. */
+@media (max-width: 399px) {
+  .pp-meses { grid-template-columns: repeat(6, 1fr); gap: 4px; }
+}
+/* Q1 · "Edificios y pisos" desplegable (<details>): cerrado por omisión en el celular, abierto en pantallas anchas
+   (lo decide app.js al pintar). El resumen va en la línea del título. */
+details.edificios > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; min-height: 44px; flex-wrap: wrap; }
+details.edificios > summary::-webkit-details-marker { display: none; }
+details.edificios > summary h3 { margin: 0; }
+details.edificios > summary .edif-resumen { font-size: .85rem; }
+details.edificios > summary::after { content: "›"; margin-left: auto; color: var(--suave); font-size: 1.3rem; transition: transform .15s; }
+details.edificios[open] > summary::after { transform: rotate(90deg); }
+details.edificios[open] > summary { margin-bottom: 6px; }
+details.edificios > summary + .edif-fila { border-top: 0; padding-top: 0; }
