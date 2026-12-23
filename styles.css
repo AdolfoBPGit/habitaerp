@@ -65,9 +65,13 @@ p > .etq:only-child, .act-etqs .etq { white-space: normal; max-width: 100%; }
 @media (prefers-color-scheme: dark) { .btn.primario { color: #062925; } }
 .btn.wa { background: #15803d; border-color: #15803d; color: #fff; text-decoration: none; display: inline-flex; align-items: center; }
 .btn.wa:hover:not([disabled]), .btn.wa:active:not([disabled]) { background: #166534; border-color: #166534; } /* más oscuro: el contraste solo sube */
-.btn.texto { border: 0; background: none; color: var(--verde); min-height: 36px; padding: 6px 8px; }
+.btn.texto { border: 0; background: none; color: var(--verde); min-height: 44px; padding: 6px 8px; }
 a.btn { text-decoration: none; display: inline-flex; align-items: center; } /* enlaces con forma de botón */
 .btn[disabled] { opacity: .5; cursor: default; }
+/* Foco visible con teclado (revisión G5): contorno de 2 px en el color principal; al tocar con el dedo los botones no
+   lo muestran (:focus-visible). Sustituye al contorno del navegador, que casi no se ve en tema oscuro. */
+.btn:focus-visible, a:focus-visible, button:focus-visible, summary:focus-visible,
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--verde); outline-offset: 2px; }
 
 label { display: block; font-size: .85rem; color: var(--suave); margin-top: 12px; }
 textarea { font: inherit; resize: vertical; }
@@ -148,7 +152,7 @@ tr.alerta td { color: var(--rojo); background: var(--rojo-claro); font-weight: 6
 .viz-tip .r i { display: inline-block; width: 12px; height: 2px; border-radius: 1px; }
 .viz-tip .r span { color: var(--suave); }
 .viz-card details { margin-top: 8px; }
-.viz-card summary { cursor: pointer; color: var(--verde); font-size: .9rem; min-height: 32px; display: flex; align-items: center; }
+.viz-card summary { cursor: pointer; color: var(--verde); font-size: .9rem; min-height: 44px; display: flex; align-items: center; }
 /* Pronto Pago: 12 casillas, una por mes evaluado */
 .pp-meses { display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; margin-top: 8px; }
 .pp-mes { text-align: center; border-radius: 6px; padding: 2px 0; background: var(--bg); font-weight: 700; line-height: 1.1; }
@@ -249,3 +253,9 @@ label.ga-cuarto input { margin-top: 2px; }
 .campo-unidad { display: flex; align-items: center; gap: 8px; }
 .campo-unidad input { flex: 1; min-height: 44px; }
 .campo-unidad .unidad { color: var(--txt); font-size: 1rem; font-weight: 600; margin-top: 4px; }
+
+/* Revisión de diseño I2 · Inquilinos: botones de la tarjeta en cuadrícula de 2 columnas (mismo orden del DOM;
+   Registrar salida ya es el último). Con número impar de botones, el último ocupa todo el renglón. */
+.acciones:has(> [data-salida]) { display: grid; grid-template-columns: 1fr 1fr; }
+.acciones:has(> [data-salida]) > .btn { width: 100%; min-width: 0; }
+.acciones:has(> [data-salida]) > [data-salida]:nth-child(odd) { grid-column: 1 / -1; }
