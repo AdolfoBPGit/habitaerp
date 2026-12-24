@@ -1557,8 +1557,8 @@ const esCuartoSinMedidor = (c) => !c.medidor && c.activo !== false && c.estado !
 function selectorGestion(vista) {
   return `<div class="acciones" style="margin-top:0"><button class="btn" id="gc-volver" type="button">‹ Cuartos</button></div>
     <div class="filtros" style="margin-top:10px">
-      <button class="btn ${vista === "cuartos" ? "primario" : ""}" data-gsub="cuartos" type="button">🛏️ Cuartos</button>
-      <button class="btn ${vista === "medidores" ? "primario" : ""}" data-gsub="medidores" type="button">⚡ Medidores</button></div>`;
+      <button class="btn pestana ${vista === "cuartos" ? "primario" : ""}" aria-pressed="${vista === "cuartos"}" data-gsub="cuartos" type="button">🛏️ Cuartos</button>
+      <button class="btn pestana ${vista === "medidores" ? "primario" : ""}" aria-pressed="${vista === "medidores"}" data-gsub="medidores" type="button">⚡ Medidores</button></div>`;
 }
 function activarSelectorGestion() {
   $("#gc-volver").onclick = () => irA("cuartos");
@@ -2635,7 +2635,7 @@ async function vistaCierres() {
           <div style="text-align:right">${etq}${x.recomendado_cerrar ? '<br><span class="etq aviso" style="margin-top:4px">Recomendado cerrar</span>' : ""}</div></div>
         <p class="suave" style="margin:6px 0 0">${x.cargos} cargo(s) · ${x.pagados} pagado(s) · ${x.pendientes} pendiente(s)${Number(x.pagos_sin_cerrar) > 0 ? ` · <b>${x.pagos_sin_cerrar} pago(s) sin congelar</b>` : ""}</p>
         <div class="acciones">
-          ${!x.cerrado ? `<button class="btn primario" data-cerrar="${esc(x.periodo)}" type="button">Cerrar mes</button>` : ""}
+          ${!x.cerrado ? `<button class="btn${enCurso ? "" : " primario"}" data-cerrar="${esc(x.periodo)}" type="button">Cerrar mes</button>` : ""}
           ${x.cerrado && (Number(x.pagos_sin_cerrar) > 0 || !conFoto(foto)) ? `<button class="btn primario" data-cerrar="${esc(x.periodo)}" type="button">Volver a cerrar</button>` : ""}
           ${x.cerrado ? `<button class="btn" data-foto="${esc(x.periodo)}" type="button">${conFoto(foto) ? "Ver foto" : "Sin foto"}</button>` : ""}
           ${x.cerrado ? `<button class="btn peligro" data-reabrir="${esc(x.periodo)}" type="button">Reabrir</button>` : ""}
@@ -2867,8 +2867,8 @@ async function vistaInquilinos() {
   const { vista, filtro, q } = estado.inq;
 
   const selector = `<div class="filtros">
-      <button class="btn ${vista === "cuartos" ? "primario" : ""}" data-sub="cuartos" type="button">Por cuarto</button>
-      <button class="btn ${vista === "historial" ? "primario" : ""}" data-sub="historial" type="button">Historial</button></div>`;
+      <button class="btn pestana ${vista === "cuartos" ? "primario" : ""}" aria-pressed="${vista === "cuartos"}" data-sub="cuartos" type="button">Por cuarto</button>
+      <button class="btn pestana ${vista === "historial" ? "primario" : ""}" aria-pressed="${vista === "historial"}" data-sub="historial" type="button">Historial</button></div>`;
 
   let cuerpo;
   if (vista === "cuartos") {

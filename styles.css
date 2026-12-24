@@ -293,3 +293,18 @@ details.edificios > summary::after { content: "›"; margin-left: auto; color: v
 details.edificios[open] > summary::after { transform: rotate(90deg); }
 details.edificios[open] > summary { margin-bottom: 6px; }
 details.edificios > summary + .edif-fila { border-top: 0; padding-top: 0; }
+
+/* ---------- Revisión de diseño · Lote 4: jerarquía de botones y diálogos largos ---------- */
+/* A1 / I1 · Subpestañas (Administrar cuartos: Cuartos / Medidores; Inquilinos: Por cuarto / Historial): se ven como
+   pestañas y no como botones de acción. Elegida: fondo verde claro, texto verde y borde inferior de 3 px (texto 4.9:1
+   en claro y 6.5:1 en oscuro). No elegida: sin relleno. app.js conserva la clase "primario" en la elegida. */
+.btn.pestana { background: transparent; border-color: var(--borde); color: var(--suave); font-weight: 600; }
+.btn.pestana.primario, .btn.pestana[aria-pressed="true"] {
+  background: var(--verde-claro); border-color: var(--verde); color: var(--verde); box-shadow: inset 0 -3px 0 var(--verde); }
+/* G11 · Barra de botones fija al pie de los diálogos: el último bloque .acciones de cada formulario (o del diálogo)
+   queda visible mientras se desplaza el contenido. Los márgenes negativos compensan el relleno de 18 px del diálogo. */
+dialog form > .acciones:last-child, dialog > .acciones:last-child {
+  position: sticky; bottom: -18px; z-index: 2; background: var(--card); border-top: 1px solid var(--borde);
+  margin: 12px -18px -18px; padding: 10px 18px calc(12px + env(safe-area-inset-bottom)); }
+/* Con dos botones (Guardar + Cancelar) quedan en una sola fila: la barra fija no crece al doble en el celular. */
+dialog form > .acciones:last-child:has(> :nth-child(2):last-child) { flex-wrap: nowrap; }
