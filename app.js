@@ -1920,6 +1920,8 @@ function modalAsignarMedidor(md, ctx) {
 // ---------- 7a. Menú "Más" ----------
 // Módulos de la Fase 2. Cada uno indica si es solo del propietario: al administrador no se le muestra
 // (la base lo impide de todos modos por RLS).
+// desc = descripción del propietario; descAdmin (T3) = la del administrador, solo con lo que ese rol puede hacer.
+// Sin descAdmin, ambos roles ven la misma descripción.
 const MODULOS = [
   { tab: "gastos", ico: "🧾", titulo: "Gastos", desc: "Recibos de luz, agua, internet y otros gastos", soloPropietario: true },
   { tab: "consumo", ico: "⚡", titulo: "Consumo", desc: "Luz por medidor, agua e internet: costo y variación", soloPropietario: true },
@@ -1930,7 +1932,7 @@ const MODULOS = [
   // la vista también revisa el rol.
   { tab: "parametros", ico: "⚙️", titulo: "Parámetros", desc: "Recargo, días de gracia, Pronto Pago, alertas y recordatorios", soloPropietario: true },
   // Inquilinos: alta, salida y edición para ambos roles; cambio de renta solo propietario (se oculta el botón).
-  { tab: "inquilinos", ico: "👤", titulo: "Inquilinos", desc: "Alta, salida, cambio de renta e historial de estancias", soloPropietario: false },
+  { tab: "inquilinos", ico: "👤", titulo: "Inquilinos", desc: "Alta, salida, cambio de renta e historial de estancias", descAdmin: "Alta, salida e historial de estancias", soloPropietario: false },
   // Adelantar pago (4.7): ambos roles. También se abre con el botón "Adelantar pago" de la pestaña Pagos.
   { tab: "adelantos", ico: "⏩", titulo: "Adelantar pago", desc: "Cobrar la renta del mes siguiente si el mes en curso ya está pagado", soloPropietario: false },
   // Depósitos: ambos roles registran/corrigen lo recibido; liquidar y deshacer solo el propietario.
@@ -1939,9 +1941,9 @@ const MODULOS = [
   { tab: "anio", ico: "📅", titulo: "Resumen del año", desc: "Ingresos, gastos y utilidad del año; cierre de año", soloPropietario: true },
   { tab: "respaldo", ico: "💾", titulo: "Respaldo", desc: "Descargar toda la información (JSON y Excel)", soloPropietario: true },
   // Gráficas: ambos roles; el administrador solo ve ocupación y cobranza.
-  { tab: "graficas", ico: "📊", titulo: "Gráficas", desc: "Ingresos, ocupación, cobranza, luz y gastos (12 meses)", soloPropietario: false },
+  { tab: "graficas", ico: "📊", titulo: "Gráficas", desc: "Ingresos, ocupación, cobranza, luz y gastos (12 meses)", descAdmin: "Ocupación y cobranza (12 meses)", soloPropietario: false },
   // Pronto Pago: lo ven ambos roles; confirmar y retirar solo el propietario (se ocultan los botones).
-  { tab: "prontopago", ico: "🏅", titulo: "Pronto Pago", desc: "Descuento de enero: quién lo gana y confirmar la lista", soloPropietario: false },
+  { tab: "prontopago", ico: "🏅", titulo: "Pronto Pago", desc: "Descuento de enero: quién lo gana y confirmar la lista", descAdmin: "Descuento de enero: quién lo gana (solo consulta)", soloPropietario: false },
   // Ayuda: todos los roles; cada uno ve solo las secciones de ayuda.js marcadas para su rol.
   { tab: "ayuda", ico: "❓", titulo: "Ayuda", desc: "Guía de uso: cómo cobrar, dar de alta, cambiar de cuarto y más", soloPropietario: false },
   // Mi cuenta: verificación en dos pasos (solo propietario; el administrador no la usa).
@@ -1956,7 +1958,7 @@ async function vistaMas() {
   $("#contenido").innerHTML = recordatorio + (visibles.length
     ? `<div class="lista">${visibles.map((m) => `
         <button class="tarjeta menu-item" data-mod="${m.tab}" type="button">
-          <span><strong>${m.ico} ${esc(m.titulo)}</strong><br><span class="suave">${esc(m.desc)}</span></span>
+          <span><strong>${m.ico} ${esc(m.titulo)}</strong><br><span class="suave">${esc(estado.rol === "propietario" ? m.desc : m.descAdmin || m.desc)}</span></span>
           <span class="suave">${m.tab === "respaldo" && estado.recordarRespaldo ? '<span class="etq aviso">Pendiente</span> ' : ""}›</span></button>`).join("")}</div>`
     : '<p class="vacio">Por ahora no hay más módulos para tu rol.</p>');
   $("#contenido").querySelectorAll("[data-mod]").forEach((b) => b.addEventListener("click", () => irA(b.dataset.mod)));
