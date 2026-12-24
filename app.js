@@ -81,9 +81,9 @@ const dinero = (n) => MXN.format(Number(n || 0));
 // un día por la zona horaria (p. ej. 1 de dic se vería como 30 de nov).
 // 'YYYY-MM-DD' → 'jul 2026'
 function mesAnio(f) { const [y, m] = String(f).split("-"); return `${MESES[+m - 1]} ${y}`; }
-// 'YYYY-MM-DD' → 'julio 2026'. Mes completo: Cobranza, Registrar pago, Pagos y Cierre de mes.
+// 'YYYY-MM-DD' → 'julio de 2026'. Mes completo (con "de" antes del año, T2): Cobranza, Registrar pago, Pagos y Cierre de mes.
 // Las gráficas, el Excel y las demás pantallas siguen con mesAnio (abreviado).
-function mesCompleto(f) { const [y, m] = String(f).split("-"); return `${MESES_LARGOS[+m - 1]} ${y}`; }
+function mesCompleto(f) { const [y, m] = String(f).split("-"); return `${MESES_LARGOS[+m - 1]} de ${y}`; }
 function fechaCorta(f) { if (!f) return "—"; const [y, m, d] = String(f).split("-"); return `${+d} ${MESES[+m - 1]} ${y}`; }
 function hoyISO() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 // El "periodo" de un cargo siempre es el día 1 del mes (así lo exige la base).
@@ -2879,7 +2879,7 @@ async function vistaProntoPago() {
 
   // Confirmar la lista: aprueba a todos los Elegibles del año (los ya aprobados no se repiten).
   $("#pp-aprobar").onclick = async () => {
-    const texto = `¿Confirmar la lista de Pronto Pago para enero ${anio}?\n\n` +
+    const texto = `¿Confirmar la lista de Pronto Pago para enero de ${anio}?\n\n` +
       `· Se aprueba el descuento ${plural(r.elegibles, "a", "a los")} ${r.elegibles} ${plural(r.elegibles, "inquilino Elegible", "inquilinos Elegibles")} (${dinero(r.monto_confirmado)}).\n` +
       `· Solo los aprobados lo reciben en su cargo de enero; los ya aprobados no se repiten.\n` +
       `· Si retiraste a alguien Elegible, al confirmar de nuevo regresa a la lista.`;
@@ -2898,7 +2898,7 @@ async function vistaProntoPago() {
   // Retirar el descuento de un cuarto (la base lo impide si su enero ya se cobró con descuento).
   $("#contenido").querySelectorAll("[data-retirar]").forEach((b) => b.addEventListener("click", async () => {
     const cuarto = b.dataset.retirar;
-    const texto = `¿Retirar el descuento de Pronto Pago de ${cuarto} para enero ${anio}?\n\n` +
+    const texto = `¿Retirar el descuento de Pronto Pago de ${cuarto} para enero de ${anio}?\n\n` +
       `Aviso: si después vuelves a confirmar la lista, los Elegibles retirados regresan. ` +
       `Retira después de la última confirmación.`;
     if (!confirm(texto)) return;
@@ -2915,7 +2915,7 @@ async function vistaProntoPago() {
 function modalYaPagados(anio, cuartos) {
   const m = $("#modal");
   m.innerHTML = `<h2>Compensar a mano</h2>
-    <p style="margin-top:8px">Estos cuartos pagaron enero ${anio} <b>antes</b> de que se aprobara su descuento,
+    <p style="margin-top:8px">Estos cuartos pagaron enero de ${anio} <b>antes</b> de que se aprobara su descuento,
       así que ese pago ya salió sin descuento:</p>
     <p style="margin-top:8px">${cuartos.map((c) => `<span class="etq aviso" style="margin:2px">${esc(c)}</span>`).join(" ")}</p>
     <p class="suave" style="margin-top:8px">Compensa el descuento a mano con cada inquilino.</p>
