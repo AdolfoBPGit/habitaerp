@@ -108,6 +108,9 @@ function fechaLarga(f) { if (!f) return "—"; const [y, m, d] = String(f).split
 function mesDe(f) { const [y, m] = String(f).split("-"); return `${MESES_LARGOS[+m - 1]} de ${y}`; }
 // 'YYYY-MM-DD' → '16/12/2026' (para la confirmación del pago adelantado).
 function fechaNumerica(f) { const [y, m, d] = String(f).split("-"); return `${d}/${m}/${y}`; }
+// Concordancia (T1): devuelve la forma singular si n es 1 y la plural con 0, 2 o más ("0 cuartos", "1 cuarto").
+// n puede llegar como texto desde la base. Se usa con palabras sueltas o frases cortas (sustantivo + adjetivo/verbo).
+function plural(n, singular, plural) { return Number(n) === 1 ? singular : plural; }
 
 // <input type="month"> usa 'YYYY-MM'; la base guarda los periodos como 'YYYY-MM-01'.
 const aMes = (iso) => (iso ? String(iso).slice(0, 7) : "");
@@ -719,11 +722,11 @@ async function vistaCobranza() {
   let html = `${filtroEdHTML(cat)}<div id="sin-cargo"></div><div class="kpis">
     <div class="kpi"><small>Vencidos</small><b>${esc(s.vencidos ?? 0)}</b><small>${dinero(s.monto_vencido)}</small></div>
     <div class="kpi${Number(s.requieren_seguimiento) > 0 ? " kpi-alerta" : ""}"><small>Requieren seguimiento</small><b>${esc(s.requieren_seguimiento ?? 0)}</b><small>${dinero(s.monto_requiere_seguimiento)}</small></div>
-    <div class="kpi${Number(s.promesas_vencidas) > 0 ? " kpi-alerta" : ""}"><small>Promesas vencidas</small><b>${esc(s.promesas_vencidas ?? 0)}</b><small>${esc(s.promesas_vigentes ?? 0)} vigente(s)</small></div>
-    <div class="kpi"><small>Pendientes</small><b>${filas.length}</b><small>${dinero(totalPendiente)} · cargo(s) sin pago</small></div>
+    <div class="kpi${Number(s.promesas_vencidas) > 0 ? " kpi-alerta" : ""}"><small>Promesas vencidas</small><b>${esc(s.promesas_vencidas ?? 0)}</b><small>${esc(s.promesas_vigentes ?? 0)} ${plural(s.promesas_vigentes ?? 0, "vigente", "vigentes")}</small></div>
+    <div class="kpi"><small>Pendientes</small><b>${filas.length}</b><small>${dinero(totalPendiente)} · ${plural(filas.length, "cargo", "cargos")} sin pago</small></div>
     <div class="kpi" style="grid-column: span 2"><small>Cobranza de ${mesCompleto(primerDiaMesISO())}</small>
       <b>${pct == null ? "—" : pct + "%"}</b>
-      ${r ? `<small>${r.cuartos_cobrados} de ${r.cuartos_facturados} cuartos · ${dinero(r.renta_cobrada)} de ${dinero(r.renta_facturada)}</small>` : '<small>Sin cargos este mes todavía</small>'}
+      ${r ? `<small>${r.cuartos_cobrados} de ${r.cuartos_facturados} ${plural(r.cuartos_facturados, "cuarto", "cuartos")} · ${dinero(r.renta_cobrada)} de ${dinero(r.renta_facturada)}</small>` : '<small>Sin cargos este mes todavía</small>'}
       <div class="barra-prog"><i style="width:${pct || 0}%"></i></div></div>
   </div>`;
 
@@ -732,14 +735,14 @@ async function vistaCobranza() {
   } else {
     html += '<div class="lista">' + filas.map((f) => {
       const vence = f.estado === "Vencido"
-        ? `Próximo recargo en ${f.proximo_recargo_en_dias} día(s)`
-        : `Le quedan ${f.proximo_recargo_en_dias} día(s) de gracia`;
+        ? `Próximo recargo en ${f.proximo_recargo_en_dias} ${plural(f.proximo_recargo_en_dias, "día", "días")}`
+        : `${plural(f.proximo_recargo_en_dias, "Le queda", "Le quedan")} ${f.proximo_recargo_en_dias} ${plural(f.proximo_recargo_en_dias, "día", "días")} de gracia`;
       const relevo = porCuartoMes[f.cuarto + "|" + f.periodo] > 1;
       return `<article class="tarjeta${f.requiere_seguimiento ? " seguir" : ""}">
         ${f.requiere_seguimiento ? '<span class="etq mal" style="margin-bottom:6px">⚠ Requiere seguimiento</span>' : ""}
         <div class="fila"><div><strong>${esc(f.cuarto)}</strong> · ${esc(f.inquilino)}<br>
           ${relevo ? `<span class="suave">Tel. ${esc(f.telefono || "—")} · Relevo: otro cargo del mismo mes</span><br>` : ""}
-          <span class="suave">${mesCompleto(f.periodo)} · ${f.dias} días</span></div>
+          <span class="suave">${mesCompleto(f.periodo)} · ${f.dias} ${plural(f.dias, "día", "días")}</span></div>
           <div class="monto">${dinero(f.total_a_cobrar)}</div></div>
         <div class="fila"><span class="etq ${f.estado === "Vencido" ? "mal" : "aviso"}">${esc(f.estado)}</span>
           <span class="suave">${Number(f.recargo) > 0 ? "Recargo " + dinero(f.recargo) + " · " : ""}${vence}</span></div>
@@ -762,7 +765,7 @@ async function vistaCobranza() {
   cont.querySelectorAll("[data-seg]").forEach((b) => b.addEventListener("click", () => detalleCargo(cargo(b.dataset.seg))));
 }
 
-// Aviso "N cuarto(s) sin cargo este mes" (ambos roles). Fuente: v_revision, fila n = 4 (la cuenta la base).
+// Aviso "N cuartos sin cargo este mes" (ambos roles). Fuente: v_revision, fila n = 4 (la cuenta la base).
 // Se lee aparte para no retrasar la lista: si la consulta falla, la fila no llega o el resultado es 0, no se
 // muestra nada. generar_cargos crea los cargos faltantes del mes en curso SIN duplicar los existentes.
 async function avisoSinCargo(caja) {
@@ -772,7 +775,7 @@ async function avisoSinCargo(caja) {
   if (!(faltan > 0)) return;
   caja.innerHTML = `<div class="tarjeta" style="border-color: var(--ambar); margin-bottom: 10px">
     <span class="etq aviso">Aviso</span>
-    <p style="margin:6px 0 0"><b>${esc(faltan)} cuarto(s) sin cargo este mes</b></p>
+    <p style="margin:6px 0 0"><b>${esc(faltan)} ${plural(faltan, "cuarto", "cuartos")} sin cargo este mes</b></p>
     <div class="acciones"><button class="btn primario" id="gen-cargos" type="button">Generar cargos</button></div></div>`;
   const g = $("#gen-cargos", caja);
   g.onclick = async () => {
@@ -782,7 +785,7 @@ async function avisoSinCargo(caja) {
     const { data: n, error: err } = await db.rpc("generar_cargos", { p_periodo: periodo });
     g.disabled = false;
     if (err) return falla(err);
-    aviso(`${n} cargo(s) generado(s)`);
+    aviso(`${n} ${plural(n, "cargo generado", "cargos generados")}`);
     if (estado.tab === "cobranza") irA("cobranza"); // vuelve a leer la lista y el aviso
   };
 }
@@ -1072,7 +1075,7 @@ async function vistaPagos() {
       <label>Mes <select id="f-periodo">${lista.map((p) => `<option value="${p}" ${p === per ? "selected" : ""}>${mesCompleto(p)}</option>`).join("")}</select></label>
       <label>Buscar <input id="f-cuarto" placeholder="Cuarto o nombre" value="${esc(estado.filtroPagos.cuarto)}"></label>
     </div>
-    <p class="suave" style="margin-top:10px">${filas.length} cuarto(s) · cobrado ${dinero(pagado)}</p>
+    <p class="suave" style="margin-top:10px">${filas.length} ${plural(filas.length, "cuarto", "cuartos")} · cobrado ${dinero(pagado)}</p>
     <div class="lista">${filas.map((f) => {
       const pend = f.estado === "Debe";
       const relevo = porCuarto[f.cuarto] > 1;
@@ -1155,7 +1158,7 @@ async function vistaAdelantos() {
     ${filtroEdHTML(cat)}
     <h3 class="titulo-pantalla sub" style="margin:0 0 4px">${periodo ? "Pago adelantado de " + mesDe(periodo) : "Pago adelantado del mes siguiente"}</h3>
     <p class="suave" style="margin:0 0 10px">Solo un mes por delante y solo si el mes en curso ya está pagado.</p>
-    <p class="suave"><b>${pueden}</b> pueden adelantar · <b>${yaAdel}</b> ya adelantaron</p>
+    <p class="suave"><b>${pueden}</b> ${plural(pueden, "puede", "pueden")} adelantar · <b>${yaAdel}</b> ${plural(yaAdel, "ya adelantó", "ya adelantaron")}</p>
     <label>Buscar <input id="ad-q" placeholder="Cuarto o nombre" value="${esc(estado.adelQ)}"></label>
     ${grupos.length ? grupos.map((g) => `
       <h3 class="gc-grupo">${esc(nombreEd(g.edificio))} · ${g.piso == null ? "—" : Number(g.piso) === 0 ? "Planta baja" : "Piso " + esc(g.piso)}</h3>
@@ -1246,13 +1249,13 @@ function bloqueEdificios(r) {
   const abierto = window.matchMedia("(min-width: 600px)").matches ? " open" : "";
   const suma = (k) => filas.reduce((t, e) => t + Number(e[k] || 0), 0);
   return `<details class="tarjeta edificios" style="margin-top:10px"${abierto}>
-    <summary><h3>🏢 Edificios y pisos</h3><span class="suave edif-resumen">${suma("cuartos")} cuartos · ${suma("ocupados")} ocupados · ${suma("vacios")} vacíos</span></summary>
+    <summary><h3>🏢 Edificios y pisos</h3><span class="suave edif-resumen">${suma("cuartos")} ${plural(suma("cuartos"), "cuarto", "cuartos")} · ${suma("ocupados")} ${plural(suma("ocupados"), "ocupado", "ocupados")} · ${suma("vacios")} ${plural(suma("vacios"), "vacío", "vacíos")}</span></summary>
     ${filas.map((e) => `<div class="fila edif-fila">
       <div><b>${esc(e.edificio_nombre || e.edificio)} · ${esc(e.piso_nombre)}</b>
         ${Number(e.por_abrir) > 0 ? `<br><span class="suave">Por abrir: ${esc(e.por_abrir)}${e.abre_el ? ` (a partir del ${fechaLarga(e.abre_el)})` : ""}</span>` : ""}</div>
-      ${Number(e.cuartos) > 0 ? `<div class="edif-num"><span>${esc(e.cuartos)} cuartos</span>
-        <span class="etq ok">${esc(e.ocupados)} ocupados</span>
-        <span class="etq aviso">${esc(e.vacios)} vacíos</span></div>` : ""}</div>`).join("")}
+      ${Number(e.cuartos) > 0 ? `<div class="edif-num"><span>${esc(e.cuartos)} ${plural(e.cuartos, "cuarto", "cuartos")}</span>
+        <span class="etq ok">${esc(e.ocupados)} ${plural(e.ocupados, "ocupado", "ocupados")}</span>
+        <span class="etq aviso">${esc(e.vacios)} ${plural(e.vacios, "vacío", "vacíos")}</span></div>` : ""}</div>`).join("")}
   </details>`;
 }
 
@@ -1406,7 +1409,7 @@ async function vistaGestionCuartos() {
       <label>Estado <select id="gc-f-est"><option value="">Todos</option>${ESTADOS.map((s) =>
         `<option ${s === f.estado ? "selected" : ""}>${s}</option>`).join("")}</select></label>
     </div>
-    <p class="suave" style="margin-top:10px">${filas.length} de ${todos.length} cuarto(s)</p>
+    <p class="suave" style="margin-top:10px">${filas.length} de ${todos.length} ${plural(todos.length, "cuarto", "cuartos")}</p>
     ${[...grupos.values()].map((g) => `
       <h3 class="gc-grupo">${esc(g.titulo)}</h3>
       <div class="lista" style="margin-top:6px">${g.cuartos.map(filaGestionCuarto).join("")}</div>`).join("")
@@ -1542,7 +1545,7 @@ function modalNuevosCuartos(cat) {
     const n = h == null ? 1 : h - d + 1;
     const codigos = h == null || h === d ? codigoCuarto(ed, d) : `${codigoCuarto(ed, d)} a ${codigoCuarto(ed, h)}`;
     const edNombre = cat.edificios.find((x) => x.codigo === ed)?.nombre || "Edificio " + ed;
-    const resumen = `Vas a crear ${n} ${n === 1 ? "cuarto" : "cuartos"}: ${codigos} · ${edNombre} · ${nombrePiso(piso)} · ${n === 1 ? "existe" : "existen"} desde ${fechaLarga(existe)} · ${med ? "Medidor " + med : "Sin medidor"}. ¿Confirmas?`;
+    const resumen = `Vas a crear ${n} ${plural(n, "cuarto", "cuartos")}: ${codigos} · ${edNombre} · ${nombrePiso(piso)} · ${plural(n, "existe", "existen")} desde ${fechaLarga(existe)} · ${med ? "Medidor " + med : "Sin medidor"}. ¿Confirmas?`;
     if (!confirm(resumen)) return;
     const ok = $("#nc-ok");
     ok.disabled = true; // evita doble clic = doble alta
@@ -1683,7 +1686,7 @@ async function vistaGestionMedidores() {
     ${selectorGestion("medidores")}
     ${sinMedidor > 0 ? `<div class="tarjeta" style="border-color: var(--ambar); margin-top:10px">
       <span class="etq aviso">Aviso</span>
-      <p style="margin:6px 0 0"><b>Hay ${sinMedidor} ${sinMedidor === 1 ? "cuarto" : "cuartos"} sin medidor</b></p>
+      <p style="margin:6px 0 0"><b>Hay ${sinMedidor} ${plural(sinMedidor, "cuarto", "cuartos")} sin medidor</b></p>
       <div class="acciones"><button class="btn" id="gm-ver-sin" type="button">Ver cuáles</button></div></div>` : ""}
     <div class="acciones"><button class="btn primario" id="gm-nuevo" type="button">＋ Nuevo medidor</button></div>
     ${[...grupos.values()].map((g) => `
@@ -1868,7 +1871,7 @@ function modalAsignarMedidor(md, ctx) {
     quitar: casillas.filter((x) => !x.checked && cuarto(x.dataset.gaC).medidor === md.codigo).map((x) => x.dataset.gaC),
   });
   const textoResumen = ({ agregar, quitar }) => [
-    agregar.length ? `Se asignará ${md.codigo} a ${agregar.length} ${agregar.length === 1 ? "cuarto" : "cuartos"}: ${agregar.join(", ")}` : "",
+    agregar.length ? `Se asignará ${md.codigo} a ${agregar.length} ${plural(agregar.length, "cuarto", "cuartos")}: ${agregar.join(", ")}` : "",
     quitar.length ? `Se le quitará a: ${quitar.join(", ")}` : "",
   ].filter(Boolean);
   const pintarResumen = () => {
@@ -2082,7 +2085,7 @@ const paramABase = (p, n) => (p.unidad === "porcentaje" ? Number((n / 100).toFix
 function paramTexto(p, v) {
   const n = Number(v);
   if (p.unidad === "pesos") return dinero(n);
-  if (p.unidad === "dias") return `${n} ${n === 1 ? "día" : "días"}`;
+  if (p.unidad === "dias") return `${n} ${plural(n, "día", "días")}`;
   if (p.unidad === "porcentaje") return `${paramAPantalla(p, n)} %`;
   return String(n);
 }
@@ -2400,7 +2403,7 @@ async function vistaGastos() {
       <div class="kpi"><small>Operativos${mes ? " de " + mesAnio(mes) : " · últimos 24 meses"}</small><b>${dinero(suma("Operativo"))}</b><small>Restan a la utilidad</small></div>
       <div class="kpi"><small>Inversiones${mes ? " de " + mesAnio(mes) : " · últimos 24 meses"}</small><b>${dinero(suma("Inversión"))}</b><small>No restan</small></div>
     </div>
-    ${alertas ? `<p style="margin-top:10px"><span class="etq mal">⚠ ${alertas} recibo(s) con consumo fuera de lo normal</span></p>` : ""}
+    ${alertas ? `<p style="margin-top:10px"><span class="etq mal">⚠ ${alertas} ${plural(alertas, "recibo", "recibos")} con consumo fuera de lo normal</span></p>` : ""}
     <div class="acciones"><button class="btn primario" id="g-nuevo" type="button">＋ Nuevo gasto</button></div>
     <div class="lista">${filas.map((g) => {
       const periodo = Number(g.meses) > 1
@@ -2628,7 +2631,7 @@ async function vistaConsumo() {
     ${grupos.length ? grupos.map((gr) => `
       <article class="tarjeta" style="margin-top:12px">
         <h3>${cat === "Luz" ? "Medidor " + esc(gr.medidor) : esc(cat) + " · " + esc(gr.medidor)}</h3>
-        ${cat === "Luz" && gr.cuartos != null ? `<p class="suave">Atiende ${esc(gr.cuartos)} cuarto(s)</p>` : ""}
+        ${cat === "Luz" && gr.cuartos != null ? `<p class="suave">Atiende ${esc(gr.cuartos)} ${plural(gr.cuartos, "cuarto", "cuartos")}</p>` : ""}
         ${tabla(gr)}
       </article>`).join("") : hayFiltroEd(true) && cat !== "Luz"
         ? `<p class="vacio">${esc(cat)} es un gasto general del inmueble: elige “Todos” en Edificio para verlo.</p>`
@@ -2722,7 +2725,7 @@ async function vistaCierres() {
         <div class="fila"><div><strong>${mesCompleto(x.periodo)}</strong><br>
           <span class="suave">${x.cerrado ? "Cerrado el " + fechaHora(x.cerrado_en) : "Sin cerrar"}</span></div>
           <div style="text-align:right">${etq}${x.recomendado_cerrar ? '<br><span class="etq aviso" style="margin-top:4px">Recomendado cerrar</span>' : ""}</div></div>
-        <p class="suave" style="margin:6px 0 0">${x.cargos} cargo(s) · ${x.pagados} pagado(s) · ${x.pendientes} pendiente(s)${Number(x.pagos_sin_cerrar) > 0 ? ` · <b>${x.pagos_sin_cerrar} pago(s) sin congelar</b>` : ""}</p>
+        <p class="suave" style="margin:6px 0 0">${x.cargos} ${plural(x.cargos, "cargo", "cargos")} · ${x.pagados} ${plural(x.pagados, "pagado", "pagados")} · ${x.pendientes} ${plural(x.pendientes, "pendiente", "pendientes")}${Number(x.pagos_sin_cerrar) > 0 ? ` · <b>${x.pagos_sin_cerrar} ${plural(x.pagos_sin_cerrar, "pago", "pagos")} sin congelar</b>` : ""}</p>
         <div class="acciones">
           ${!x.cerrado ? `<button class="btn${enCurso ? "" : " primario"}" data-cerrar="${esc(x.periodo)}" type="button">Cerrar mes</button>` : ""}
           ${x.cerrado && (Number(x.pagos_sin_cerrar) > 0 || !conFoto(foto)) ? `<button class="btn primario" data-cerrar="${esc(x.periodo)}" type="button">Volver a cerrar</button>` : ""}
@@ -2739,8 +2742,8 @@ async function vistaCierres() {
     const aviso1 = x.periodo >= actual
       ? `⚠ ${mesCompleto(x.periodo)} todavía no termina. Lo normal es cerrarlo cuando termine y ya se haya cobrado lo esperado.\n\n` : "";
     const texto = `${aviso1}¿${x.cerrado ? "Volver a cerrar" : "Cerrar"} ${mesCompleto(x.periodo)}?\n\n` +
-      `· ${x.pagos_sin_cerrar} pago(s) cobrado(s) quedarán congelados como historial fijo.\n` +
-      `· ${x.pendientes} cargo(s) pendiente(s) se podrán seguir cobrando.\n` +
+      `· ${x.pagos_sin_cerrar} ${plural(x.pagos_sin_cerrar, "pago cobrado quedará congelado", "pagos cobrados quedarán congelados")} como historial fijo.\n` +
+      `· ${x.pendientes} ${plural(x.pendientes, "cargo pendiente se podrá", "cargos pendientes se podrán")} seguir cobrando.\n` +
       `· Se guardará la foto financiera del mes.`;
     if (!confirm(texto)) return;
     b.disabled = true;
@@ -2791,7 +2794,7 @@ function modalFotoCierre(x, foto, hoy) {
   const tieneFoto = conFoto(foto);
   const hayCambios = tieneFoto && CONCEPTOS_FOTO.some(([col]) => foto?.[col] != null && hoy?.[col] != null && Math.abs(Number(hoy[col]) - Number(foto[col])) >= 0.5);
   m.innerHTML = `<h2>Foto de ${mesCompleto(x.periodo)}</h2>
-    <p class="suave">Cerrado el ${fechaHora(x.cerrado_en)}${foto ? ` · ${foto.pagos_cerrados} pago(s) congelado(s), ${foto.pagos_pendientes} pendiente(s) al cerrar` : ""}</p>
+    <p class="suave">Cerrado el ${fechaHora(x.cerrado_en)}${foto ? ` · ${foto.pagos_cerrados} ${plural(foto.pagos_cerrados, "pago congelado", "pagos congelados")}, ${foto.pagos_pendientes} ${plural(foto.pagos_pendientes, "pendiente", "pendientes")} al cerrar` : ""}</p>
     ${tieneFoto ? `<div class="tabla-scroll"><table>
       <thead><tr><th>Concepto</th><th class="num">Al cerrar</th><th class="num">Hoy</th><th class="num">Dif.</th></tr></thead>
       <tbody>${filas}</tbody></table></div>
@@ -2877,7 +2880,7 @@ async function vistaProntoPago() {
   // Confirmar la lista: aprueba a todos los Elegibles del año (los ya aprobados no se repiten).
   $("#pp-aprobar").onclick = async () => {
     const texto = `¿Confirmar la lista de Pronto Pago para enero ${anio}?\n\n` +
-      `· Se aprueba el descuento a los ${r.elegibles} inquilino(s) Elegible(s) (${dinero(r.monto_confirmado)}).\n` +
+      `· Se aprueba el descuento ${plural(r.elegibles, "a", "a los")} ${r.elegibles} ${plural(r.elegibles, "inquilino Elegible", "inquilinos Elegibles")} (${dinero(r.monto_confirmado)}).\n` +
       `· Solo los aprobados lo reciben en su cargo de enero; los ya aprobados no se repiten.\n` +
       `· Si retiraste a alguien Elegible, al confirmar de nuevo regresa a la lista.`;
     if (!confirm(texto)) return;
@@ -2886,7 +2889,7 @@ async function vistaProntoPago() {
     const { data: res, error } = await db.rpc("aprobar_pronto_pago", { p_anio: anio });
     b.disabled = false;
     if (error) return falla(error);
-    aviso(`${res.nuevos} nuevo(s) · ${res.total_aprobados} aprobado(s) · ${dinero(res.monto_total)}`);
+    aviso(`${res.nuevos} ${plural(res.nuevos, "nuevo", "nuevos")} · ${res.total_aprobados} ${plural(res.total_aprobados, "aprobado", "aprobados")} · ${dinero(res.monto_total)}`);
     const pagados = res.ya_pagados || [];
     if (pagados.length) modalYaPagados(anio, pagados);
     irA("prontopago");
@@ -2962,7 +2965,7 @@ async function vistaInquilinos() {
   let cuerpo;
   if (vista === "cuartos") {
     const libres = cuartos.filter((c) => !vigentePor(c.cuarto)).length;
-    cuerpo = `<p class="suave" style="margin-top:10px">${cuartos.length - libres} ocupado(s) · ${libres} libre(s)</p>
+    cuerpo = `<p class="suave" style="margin-top:10px">${cuartos.length - libres} ${plural(cuartos.length - libres, "ocupado", "ocupados")} · ${libres} ${plural(libres, "libre", "libres")}</p>
       <div class="lista">${cuartos.map((c) => {
         const e = vigentePor(c.cuarto);
         if (!e) {
@@ -2973,7 +2976,7 @@ async function vistaInquilinos() {
             <div class="acciones"><button class="btn primario" data-alta="${esc(c.cuarto)}" type="button">＋ Dar de alta</button></div></article>`;
         }
         return `<article class="tarjeta"><div class="fila"><div><strong>${esc(c.cuarto)}</strong> · ${esc(e.inquilino)}<br>
-            <span class="suave">Desde ${fechaCorta(e.inicio)} · ${e.meses_estancia ?? "—"} mes(es) · Tel. ${esc(e.telefono || "—")}</span></div>
+            <span class="suave">Desde ${fechaCorta(e.inicio)} · ${e.meses_estancia ?? "—"} ${plural(e.meses_estancia, "mes", "meses")} · Tel. ${esc(e.telefono || "—")}</span></div>
             <div style="text-align:right"><div class="monto">${c.total != null ? dinero(c.total) : "—"}</div><span class="etq ok">Ocupado</span></div></div>
           <div class="acciones">
             <button class="btn" data-editar="${esc(e.estancia_id)}" type="button">Editar datos</button>
@@ -2990,10 +2993,10 @@ async function vistaInquilinos() {
         <label>Estado <select id="inq-filtro">
           ${[["Vigente", "Vigentes"], ["Terminada", "Terminadas"], ["", "Todas"]].map(([v, t]) => `<option value="${v}" ${v === filtro ? "selected" : ""}>${t}</option>`).join("")}</select></label>
         <label>Buscar <input id="inq-q" placeholder="Cuarto o nombre" value="${esc(q)}"></label></div>
-      <p class="suave" style="margin-top:10px">${lista.length} estancia(s)</p>
+      <p class="suave" style="margin-top:10px">${lista.length} ${plural(lista.length, "estancia", "estancias")}</p>
       <div class="lista">${lista.map((e) => `
         <article class="tarjeta"><div class="fila"><div><strong>${esc(e.cuarto)}</strong> · ${esc(e.inquilino)}<br>
-            <span class="suave">${fechaCorta(e.inicio)} – ${e.fin ? fechaCorta(e.fin) : "hoy"} · ${e.meses_estancia ?? "—"} mes(es)</span><br>
+            <span class="suave">${fechaCorta(e.inicio)} – ${e.fin ? fechaCorta(e.fin) : "hoy"} · ${e.meses_estancia ?? "—"} ${plural(e.meses_estancia, "mes", "meses")}</span><br>
             <span class="suave">Tel. ${esc(e.telefono || "—")} · Depósito ${e.deposito != null ? dinero(e.deposito) : "no registrado"}</span>
             ${e.notas ? `<br><span class="suave">📝 ${esc(e.notas)}</span>` : ""}</div>
             <span class="etq ${e.estado === "Vigente" ? "ok" : "info"}">${esc(e.estado)}</span></div>
@@ -3342,7 +3345,7 @@ function modalRenta(c, e) {
     ok.disabled = false;
     if (error) return falla(error);
     m.close();
-    aviso(`Nueva renta de ${c.cuarto}: ${dinero(r.total_nuevo)} desde ${mesAnio(desde)} · ${r.cargos_actualizados} cargo(s) actualizado(s)`);
+    aviso(`Nueva renta de ${c.cuarto}: ${dinero(r.total_nuevo)} desde ${mesAnio(desde)} · ${r.cargos_actualizados} ${plural(r.cargos_actualizados, "cargo actualizado", "cargos actualizados")}`);
     irA("inquilinos");
   };
 }
@@ -3748,7 +3751,7 @@ function dibujarGraficas() {
 function pintarGraficas() {
   const gs = estado.graficas, meses = gs[0].meses;
   const rango = `${mesAnio(meses[0])} – ${mesAnio(meses[meses.length - 1])}`;
-  $("#contenido").innerHTML = `${estado.graficasCab || ""}<p class="suave">${meses.length < 12 ? `${meses.length} meses con datos` : "Últimos 12 meses"}: ${rango}. Toca un mes para ver su detalle.</p>
+  $("#contenido").innerHTML = `${estado.graficasCab || ""}<p class="suave">${meses.length < 12 ? `${meses.length} ${plural(meses.length, "mes", "meses")} con datos` : "Últimos 12 meses"}: ${rango}. Toca un mes para ver su detalle.</p>
     ${gs.map(tarjetaGrafica).join("")}`;
   activarFiltroEd("graficas");
   $("#contenido").querySelectorAll(".leyenda-btn").forEach((b) => b.addEventListener("click", () => resaltarSerie(+b.dataset.k, b.dataset.serie)));
@@ -4008,7 +4011,7 @@ async function vistaRespaldo() {
   marcarRecordatorio();
 
   const estadoTxt = (x) => x?.fecha
-    ? `Último respaldo: <b>${fechaHora(x.fecha)}</b> (hace ${esc(x.dias)} día(s)).`
+    ? `Último respaldo: <b>${fechaHora(x.fecha)}</b> (hace ${esc(x.dias)} ${plural(x.dias, "día", "días")}).`
     : "Todavía no se ha descargado ningún respaldo.";
   $("#contenido").innerHTML = `
     <div class="tarjeta" id="rp-estado" style="${u?.recordar ? "border-color: var(--ambar)" : ""}">
@@ -4070,7 +4073,7 @@ async function descargarRespaldo(res) {
     console.error(ex);
     notaExcel = `<p style="margin-top:8px"><span class="etq aviso">Aviso</span> Se descargó el JSON, pero el Excel no se pudo generar: ${esc(ex.message)}</p>`;
   }
-  res.innerHTML = `<p style="margin-top:10px"><span class="etq ok">Listo</span> ${tablas.length} tablas · ${filas} registros.</p>
+  res.innerHTML = `<p style="margin-top:10px"><span class="etq ok">Listo</span> ${tablas.length} ${plural(tablas.length, "tabla", "tablas")} · ${filas} ${plural(filas, "registro", "registros")}.</p>
     ${notaExcel}
     <p class="suave" style="margin-top:6px">Si tu navegador no descargó algún archivo, tócalo aquí:</p>
     <div class="acciones">${enlaces}</div>`;
@@ -4134,15 +4137,15 @@ async function vistaDepositos() {
   $("#contenido").innerHTML = `
     ${filtroEdHTML(cat)}
     <div class="kpis">
-      <div class="kpi"><small>En guarda</small><b>${dinero(enGuarda)}</b><small>${retenidos.length} depósito(s)</small></div>
+      <div class="kpi"><small>En guarda</small><b>${dinero(enGuarda)}</b><small>${retenidos.length} ${plural(retenidos.length, "depósito", "depósitos")}</small></div>
       <div class="kpi"><small>Pendientes de liquidar</small><b>${pendientes.length}</b><small>ya salieron</small></div>
     </div>
-    ${pendientes.length && esProp && filtro !== "pendientes" ? `<p style="margin-top:10px"><span class="etq aviso">Aviso</span> Hay ${pendientes.length} depósito(s) de inquilinos que ya salieron sin liquidar.</p>` : ""}
+    ${pendientes.length && esProp && filtro !== "pendientes" ? `<p style="margin-top:10px"><span class="etq aviso">Aviso</span> Hay ${pendientes.length} ${plural(pendientes.length, "depósito de un inquilino que ya salió", "depósitos de inquilinos que ya salieron")} sin liquidar.</p>` : ""}
     <div class="filtros" style="margin-top:12px">
       <label>Mostrar <select id="dep-filtro">${FILTROS.map(([v, t]) => `<option value="${v}" ${v === filtro ? "selected" : ""}>${t}</option>`).join("")}</select></label>
       <label>Buscar <input id="dep-q" placeholder="Cuarto o nombre" value="${esc(q)}"></label></div>
     ${sinDep.length ? `<div class="acciones"><button class="btn" id="dep-nuevo" type="button">＋ Registrar depósito</button></div>` : ""}
-    <p class="suave" style="margin-top:10px">${lista.length} depósito(s)</p>
+    <p class="suave" style="margin-top:10px">${lista.length} ${plural(lista.length, "depósito", "depósitos")}</p>
     <div class="lista">${lista.map((d) => `
       <article class="tarjeta">
         <div class="fila"><div><strong>${esc(d.cuarto || "—")}</strong> · ${esc(d.inquilino)}<br>
@@ -4323,7 +4326,7 @@ async function vistaAnio() {
   }
   const anio = estado.anioRes;
   const selector = `<label>Año <select id="an-anio">${anios.map((a) =>
-    `<option value="${esc(a.anio)}" ${a.anio === anio ? "selected" : ""}>${esc(a.anio)}${a.cerrado ? " · 🔒 cerrado" : ` · ${esc(a.meses_cerrados)} mes(es) cerrados`}</option>`).join("")}</select></label>`;
+    `<option value="${esc(a.anio)}" ${a.anio === anio ? "selected" : ""}>${esc(a.anio)}${a.cerrado ? " · 🔒 cerrado" : ` · ${esc(a.meses_cerrados)} ${plural(a.meses_cerrados, "mes cerrado", "meses cerrados")}`}</option>`).join("")}</select></label>`;
 
   const { data: r, error: e2 } = await db.rpc("fn_resumen_anio", { p_anio: anio });
   if (e2) {
@@ -4350,15 +4353,15 @@ async function vistaAnio() {
         <span class="suave">cifras en vivo al ${fechaHora(r.generado_en)}</span></div>`;
 
   const avisos = [];
-  if (Number(pend.cargos) > 0) avisos.push(`<p style="margin:8px 0 0"><span class="etq mal">Pendiente</span> ${esc(pend.cargos)} cargo(s) del año sin pagar por <b>${dinero(pend.monto)}</b>.</p>`);
-  if (Number(r.depositos_pendientes) > 0) avisos.push(`<p style="margin:8px 0 0"><span class="etq aviso">Depósitos</span> ${esc(r.depositos_pendientes)} depósito(s) pendiente(s) de liquidar.
+  if (Number(pend.cargos) > 0) avisos.push(`<p style="margin:8px 0 0"><span class="etq mal">Pendiente</span> ${esc(pend.cargos)} ${plural(pend.cargos, "cargo", "cargos")} del año sin pagar por <b>${dinero(pend.monto)}</b>.</p>`);
+  if (Number(r.depositos_pendientes) > 0) avisos.push(`<p style="margin:8px 0 0"><span class="etq aviso">Depósitos</span> ${esc(r.depositos_pendientes)} ${plural(r.depositos_pendientes, "depósito pendiente", "depósitos pendientes")} de liquidar.
       <button class="btn texto" data-ir-dep type="button">Ver depósitos</button></p>`);
 
   const kpis = `<div class="kpis" style="margin-top:12px">
       <div class="kpi"><small>Ingresos</small><b>${dinero(t.ingresos)}</b><small>renta + recargos + retenciones</small></div>
       <div class="kpi"><small>Gastos operativos</small><b>${dinero(t.gastos_operativos)}</b><small>Inversiones ${dinero(t.inversiones)} (no restan)</small></div>
       <div class="kpi${Number(t.utilidad_operativa) < 0 ? " kpi-alerta" : ""}" style="grid-column: span 2"><small>Utilidad operativa</small><b>${dinero(t.utilidad_operativa)}</b>
-        <small>${esc(t.meses_con_datos ?? meses.length)} mes(es) con datos</small></div>
+        <small>${esc(t.meses_con_datos ?? meses.length)} ${plural(t.meses_con_datos ?? meses.length, "mes", "meses")} con datos</small></div>
       <div class="kpi"><small>Ocupación promedio</small><b>${pctTxt(t.ocupacion_promedio)}</b></div>
       <div class="kpi"><small>% de cobranza</small><b>${pctTxt(t.pct_cobranza)}</b><small>${dinero(t.renta_cobrada)} de ${dinero(t.renta_facturada)}</small></div>
     </div>`;
@@ -4441,18 +4444,18 @@ function exitoCierreAnio(rc) {
       <p class="suave" style="margin-top:4px">Utilidad operativa del año: <b>${dinero(rc.totales?.utilidad_operativa)}</b></p></div>
 
     <div class="tarjeta viz-card"><h3>1. Pronto Pago de ${sig}</h3>
-      <p class="suave" style="margin-top:6px">${esc(pp.elegibles ?? 0)} elegible(s) · ${esc(pp.aprobados ?? 0)} ya aprobado(s) · potencial ${dinero(pp.monto_potencial)}.
+      <p class="suave" style="margin-top:6px">${esc(pp.elegibles ?? 0)} ${plural(pp.elegibles ?? 0, "elegible", "elegibles")} · ${esc(pp.aprobados ?? 0)} ${plural(pp.aprobados ?? 0, "ya aprobado", "ya aprobados")} · potencial ${dinero(pp.monto_potencial)}.
         La lista no se aprueba sola: revísala y confírmala.</p>
       <div class="acciones"><button class="btn primario" id="ex-pp" type="button">🏅 Confirmar Pronto Pago de ${sig}</button></div></div>
 
     <div class="tarjeta viz-card"><h3>2. Respaldo del año</h3>
-      <p class="suave" style="margin-top:6px">${rsp.fecha ? `Último respaldo: ${fechaHora(rsp.fecha)} (hace ${esc(rsp.dias)} día(s)).` : "Todavía no hay ningún respaldo."}
+      <p class="suave" style="margin-top:6px">${rsp.fecha ? `Último respaldo: ${fechaHora(rsp.fecha)} (hace ${esc(rsp.dias)} ${plural(rsp.dias, "día", "días")}).` : "Todavía no hay ningún respaldo."}
         Descarga ahora el respaldo con el año ya cerrado.</p>
       <div class="acciones"><button class="btn" id="ex-resp" type="button">💾 Descargar respaldo (JSON y Excel)</button></div>
       <div id="ex-resp-res" role="status"></div></div>
 
     ${Number(rc.depositos_pendientes) > 0 ? `<div class="tarjeta viz-card" style="border-color: var(--ambar)"><h3>3. Depósitos pendientes</h3>
-      <p style="margin:6px 0 0"><span class="etq aviso">Aviso</span> Hay ${esc(rc.depositos_pendientes)} depósito(s) de inquilinos que ya salieron sin liquidar.</p>
+      <p style="margin:6px 0 0"><span class="etq aviso">Aviso</span> Hay ${esc(rc.depositos_pendientes)} ${plural(rc.depositos_pendientes, "depósito de un inquilino que ya salió", "depósitos de inquilinos que ya salieron")} sin liquidar.</p>
       <div class="acciones"><button class="btn" id="ex-dep" type="button">Ver depósitos</button></div></div>` : ""}
 
     <div class="acciones"><button class="btn" id="ex-volver" type="button">Ver resumen del año</button></div>`;
@@ -4554,7 +4557,7 @@ async function vistaAyuda() {
     const q = sinAcentos(estado.ayudaQ.trim());
     const visibles = secciones.filter((s) => !q || sinAcentos(s.titulo).includes(q)
       || (s.bloques || []).some((b) => sinAcentos(b.texto).includes(q)));
-    $("#ay-cuenta").textContent = q ? `${visibles.length} sección(es) con “${estado.ayudaQ.trim()}”` : `${visibles.length} sección(es)`;
+    $("#ay-cuenta").textContent = q ? `${visibles.length} ${plural(visibles.length, "sección", "secciones")} con “${estado.ayudaQ.trim()}”` : `${visibles.length} ${plural(visibles.length, "sección", "secciones")}`;
     $("#ay-lista").innerHTML = visibles.map((s) => `
       <details class="tarjeta ayuda" ${q ? "open" : ""}>
         <summary><span aria-hidden="true">${esc(s.icono || "•")}</span> ${esc(s.titulo)}</summary>
