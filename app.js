@@ -185,6 +185,10 @@ function mostrarLogin() {
   $("#caja-2fa").innerHTML = ""; // no deja en pantalla la clave ni el QR de la verificación
   $("#contenido").innerHTML = "";
   $("#vista-login").hidden = false;
+  // Historial (G15): la entrada actual pasa a ser la de la pantalla de acceso y se invalidan las de la sesión
+  // anterior (estado.ses = null): Atrás ya no regresa a sus pantallas, las salta hasta salir de la app.
+  estado.ses = null; estado.hist = null;
+  history.replaceState({ habita: true, ses: null }, "");
 }
 // Tras autenticarse se consulta el ROL en la tabla perfiles (función rol_actual).
 // Un usuario que existe en Authentication pero NO tiene perfil activo no puede usar la app:
@@ -218,7 +222,14 @@ async function abrirApp() {
   // Catálogo de métodos de pago (se usa en la ventana de registrar pago)
   const { data: mp } = await conLimite(db.from("metodos_pago").select("nombre").order("nombre"), "Métodos de pago");
   estado.metodos = (mp || []).map((m) => m.nombre);
-  irA(estado.tab);
+  // Historial (G15): la primera pantalla REEMPLAZA la entrada actual (no agrega): al abrir la app, Atrás desde la
+  // primera pantalla sale de ella. Al recargar se conserva la "sesión de historial" (ses) que trae la entrada actual,
+  // así Atrás sigue regresando a las pantallas de antes de recargar. Al entrar después de Salir, la entrada de la
+  // pantalla de acceso trae ses null: se abre una sesión nueva y el listener de popstate salta las de la anterior.
+  const previo = history.state;
+  estado.ses = previo?.habita && previo.ses ? previo.ses : Date.now() + "-" + Math.random().toString(36).slice(2);
+  estado.origen = null;
+  irA(estado.tab, { reemplazar: true });
   revisarRespaldo(); // recordatorio de respaldo (solo propietario); no bloquea la entrada
 }
 $("#form-login").addEventListener("submit", async (e) => {
@@ -433,12 +444,18 @@ async function pantallaActivar() {
 document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => irA(b.dataset.tab)));
 // Cambia de pestaña y carga su contenido. Cualquier error de consulta se muestra como aviso rojo.
 // Los módulos de la Fase 2 (Gastos, …) se abren desde "Más"; mientras están abiertos se resalta "Más".
-function irA(tab) {
+// op (botón Atrás, G15): { reemplazar } reemplaza la entrada del historial en vez de agregar una;
+// { desdeHistorial, origen } viene del listener de popstate: no toca el historial y restaura la pantalla de origen.
+// Sin op: agrega una entrada SOLO si la pantalla es distinta de la actual (recargar la misma no agrega).
+function irA(tab, op = {}) {
   const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio, ayuda: vistaAyuda, cuenta: vistaCuenta, actividad: vistaActividad, parametros: vistaParametros, gestioncuartos: vistaGestionCuartos, adelantos: vistaAdelantos };
   if (!vistas[tab]) tab = "cobranza"; // ruta antigua o desconocida (p. ej. "revision")
   // Al cambiar de pantalla el filtro por edificio y piso regresa a "Todos" (recargar la misma pantalla lo conserva).
-  if (tab !== estado.tab) { estado.filtroEd = { edificio: "", piso: "" }; estado.origen = estado.tab; }
+  const anterior = estado.tab;
+  if (tab !== anterior) { estado.filtroEd = { edificio: "", piso: "" }; estado.origen = anterior; }
+  if (op.desdeHistorial) estado.origen = op.origen ?? null;
   estado.tab = tab;
+  registrarHistorial(tab, anterior, op);
   pintarCabecera(tab);
   const PRINCIPALES = ["cobranza", "pagos", "cuartos"];
   // Administrar cuartos se abre desde Cuartos: deja marcada esa pestaña.
@@ -469,8 +486,48 @@ function pintarCabecera(tab) {
   if (!destino) { cab.hidden = true; cab.innerHTML = ""; return; }
   cab.innerHTML = `<button class="btn" id="cab-volver" type="button">${esc(texto)}</button>${titulo ? `<h2 class="titulo-pantalla">${esc(titulo)}</h2>` : ""}`;
   cab.hidden = false;
-  $("#cab-volver").onclick = () => irA(destino);
+  $("#cab-volver").onclick = () => volverA(destino);
 }
+
+// ---------- 3d. Botón Atrás de Android (G15) ----------
+// Una entrada del historial por pantalla, sin cambiar la URL (sin hash: no afecta al service worker ni a la
+// instalación). Cada entrada guarda { habita, ses, tab, origen }; estado.hist es la entrada actual.
+function registrarHistorial(tab, anterior, op) {
+  if (op.desdeHistorial) return;
+  const e = { habita: true, ses: estado.ses, tab, origen: estado.origen ?? null };
+  if (op.reemplazar) history.replaceState(e, "");
+  else if (tab !== anterior) history.pushState(e, "");
+  else return; // recargar la misma pantalla: la entrada no cambia
+  estado.hist = e;
+}
+// «‹ Más», «‹ Pagos» y «‹ Cuartos» se comportan como Atrás: si la pantalla anterior es la de destino, regresan
+// en el historial (sin crear entradas); si no (p. ej. tras recargar la app), van al destino reemplazando la entrada.
+function volverA(destino) {
+  if (estado.hist && estado.hist.origen === destino && history.state?.ses === estado.ses) history.back();
+  else irA(destino, { reemplazar: true });
+}
+// Único listener de popstate. Orden de las reglas:
+//  1. Sin la app visible (pantalla de acceso o verificación): salta las entradas viejas hacia atrás (sale de la app).
+//  2. Con un diálogo abierto: no navega; vuelve a registrar la entrada actual y cierra el diálogo como su botón
+//     Cancelar (si está deshabilitado, p. ej. guardando, no hace nada). Sin Cancelar, con m.close().
+//     El panel «Pago registrado» no se cierra (solo con su botón Cerrar).
+//  3. Entrada de otra sesión de historial (de antes de Salir): la salta.
+//  4. Si no, carga esa pantalla igual que si se hubiera tocado (filtro de edificio en Todos).
+addEventListener("popstate", (ev) => {
+  const st = ev.state;
+  if ($("#vista-app").hidden) { if (st?.habita) history.back(); return; }
+  const m = $("#modal");
+  if (m.open) {
+    if (estado.hist) history.pushState(estado.hist, "");
+    if (m._panelPago) return;
+    const cancelar = m.querySelector('[id$="-cancel"]');
+    if (cancelar) { if (!cancelar.disabled) cancelar.click(); } else m.close();
+    return;
+  }
+  if (!st?.habita || !st.ses || st.ses !== estado.ses) { history.back(); return; }
+  estado.hist = st;
+  irA(st.tab, { desdeHistorial: true, origen: st.origen });
+});
 
 // ---------- 3c. Filtro por edificio y piso (Fase 4 · 4.5) ----------
 // Un solo componente para todas las pantallas: selector "Edificio" (Todos + edificios activos con cuartos) y
@@ -951,7 +1008,12 @@ async function panelPagoRegistrado(f, pago) {
       <button class="btn" id="rec-cerrar" type="button">Cerrar</button></div>`;
   if (!m.open) m.showModal();
   m.oncancel = (e) => e.preventDefault(); // Esc no lo cierra
-  m.addEventListener("close", () => { m.oncancel = null; m._panelPago = null; }, { once: true });
+  // Atrás de Android (G15): Chrome cierra los diálogos con Atrás como si fuera Esc y, tras una segunda pulsación sin
+  // tocar la pantalla, ya no deja impedirlo. Si el panel se cerró sin «Cerrar» (la marca sigue puesta), se vuelve a mostrar.
+  m.addEventListener("close", function reabrirPanel() {
+    if (m._panelPago === marca) { m.showModal(); m.addEventListener("close", reabrirPanel, { once: true }); return; }
+    m.oncancel = null; m._panelPago = null;
+  }, { once: true });
   $("#rec-cerrar").onclick = () => { m.oncancel = null; m._panelPago = null; m.close(); };
 
   const { data, error } = await db.rpc("fn_mensaje_recibo", { p_pago_id: pagoId });
