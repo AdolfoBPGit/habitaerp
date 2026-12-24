@@ -120,8 +120,9 @@ function aviso(texto, malo = false) {
   el.classList.toggle("mal", malo);
   el.classList.add("ver");
   // Duración según el largo del texto (revisión de diseño G7): 2 s + 45 ms por carácter, entre 2.8 y 7 s.
+  // Los errores (malo = true, p. ej. los mensajes de la base que muestra falla()) duran al menos 5 s.
   // Un aviso nuevo cancela el temporizador anterior: nunca quedan dos vivos ni se corta el nuevo antes de tiempo.
-  const ms = Math.min(7000, Math.max(2800, 2000 + 45 * String(texto ?? "").length));
+  const ms = Math.min(7000, Math.max(malo ? 5000 : 2800, 2000 + 45 * String(texto ?? "").length));
   clearTimeout(tAviso);
   tAviso = setTimeout(() => el.classList.remove("ver"), ms);
 }
