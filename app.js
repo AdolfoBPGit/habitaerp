@@ -119,8 +119,11 @@ function aviso(texto, malo = false) {
   el.textContent = texto;
   el.classList.toggle("mal", malo);
   el.classList.add("ver");
+  // Duración según el largo del texto (revisión de diseño G7): 2 s + 45 ms por carácter, entre 2.8 y 7 s.
+  // Un aviso nuevo cancela el temporizador anterior: nunca quedan dos vivos ni se corta el nuevo antes de tiempo.
+  const ms = Math.min(7000, Math.max(2800, 2000 + 45 * String(texto ?? "").length));
   clearTimeout(tAviso);
-  tAviso = setTimeout(() => el.classList.remove("ver"), malo ? 6000 : 2800);
+  tAviso = setTimeout(() => el.classList.remove("ver"), ms);
 }
 function falla(e) { console.error(e); aviso(e?.message || "Ocurrió un error", true); }
 
