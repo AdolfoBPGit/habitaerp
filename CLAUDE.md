@@ -21,7 +21,8 @@ PWA de control de rentas de cuartos para estudiantes, en uno o más edificios co
 10. **Sin push ni merge por cuenta propia:** se trabaja en una rama, se prueba con datos simulados y se entrega la lista de archivos, las pruebas y el mensaje de commit. El commit, el push y la unión a `main` solo con permiso explícito del propietario. Los `Prompt_*.md` nunca se suben. No se toca `config.js` ni llaves; sin dependencias nuevas; el repositorio es público: sin datos personales.
 
 ## Presentación (acordado en diciembre 2026)
-- Los periodos se muestran con **mes completo** ("diciembre 2026") en Cobranza, Registrar pago, Pagos y Cierre de mes. Las gráficas y las tablas anchas conservan el mes abreviado por espacio.
+- Los periodos se muestran con **mes completo** y "de" antes del año ("diciembre de 2026") en Cobranza, Registrar pago, Pagos, Cierre de mes, Adelantar pago y Pronto Pago. Se arma solo con `mesCompleto()` de `app.js` (no escribas el mes a mano). Las gráficas y las tablas anchas conservan el mes abreviado por espacio ("dic 2026", `mesAnio()`).
+- **Singular y plural:** todo texto con un número usa `plural(n, singular, plural)` de `app.js` (1 → singular; 0, 2 o más → plural), con la concordancia del sustantivo, el adjetivo o el verbo: `${n} ${plural(n, "cuarto ocupado", "cuartos ocupados")}`. **Nunca** escribas "(s)" ni "(es)" en textos nuevos.
 - "Registrar pago" abre con el método **Transferencia** preseleccionado (el 97 % de los pagos); se puede cambiar. Al editar un pago ya guardado se conserva su método.
 - La tarjeta "Pendientes" de Cobranza muestra la cantidad de cargos y el monto total a la fecha de hoy con recargo incluido (suma de lo que muestra cada tarjeta).
 
