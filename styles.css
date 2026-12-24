@@ -25,6 +25,15 @@ h1, h2, h3 { margin: 0; }
   padding: calc(8px + env(safe-area-inset-top)) 16px 8px; background: var(--card); border-bottom: 1px solid var(--borde); }
 .chip { margin-left: 8px; padding: 2px 8px; border-radius: 99px; font-size: .75rem; background: var(--verde-claro); color: var(--verde); }
 .contenido { max-width: 760px; margin: 0 auto; padding: 16px 16px calc(84px + env(safe-area-inset-bottom)); }
+/* Encabezado de pantalla (G14): botón de regreso de 44 px + título; alto total 52 px. */
+.cabecera { max-width: 760px; margin: 0 auto; padding: 8px 16px 0; display: flex; align-items: center; gap: 12px; min-width: 0; }
+.cabecera[hidden] { display: none; }
+.cabecera .btn { flex: none; padding: 10px 12px; }
+.cabecera:not([hidden]) + .contenido { padding-top: 12px; }
+/* Escala común de títulos de pantalla (AD1): título 1.2 rem y subtítulo de contenido 1.05 rem, ambos en --txt. */
+.titulo-pantalla { font-size: 1.2rem; font-weight: 700; line-height: 1.25; color: var(--txt);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.titulo-pantalla.sub { font-size: 1.05rem; white-space: normal; }
 
 .tabs { position: fixed; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: repeat(4, 1fr);
   background: var(--card); border-top: 1px solid var(--borde); padding-bottom: env(safe-area-inset-bottom); z-index: 5; }

@@ -437,8 +437,9 @@ function irA(tab) {
   const vistas = { cobranza: vistaCobranza, pagos: vistaPagos, cuartos: vistaCuartos, mas: vistaMas, gastos: vistaGastos, consumo: vistaConsumo, cierres: vistaCierres, prontopago: vistaProntoPago, inquilinos: vistaInquilinos, graficas: vistaGraficas, respaldo: vistaRespaldo, depositos: vistaDepositos, anio: vistaAnio, ayuda: vistaAyuda, cuenta: vistaCuenta, actividad: vistaActividad, parametros: vistaParametros, gestioncuartos: vistaGestionCuartos, adelantos: vistaAdelantos };
   if (!vistas[tab]) tab = "cobranza"; // ruta antigua o desconocida (p. ej. "revision")
   // Al cambiar de pantalla el filtro por edificio y piso regresa a "Todos" (recargar la misma pantalla lo conserva).
-  if (tab !== estado.tab) estado.filtroEd = { edificio: "", piso: "" };
+  if (tab !== estado.tab) { estado.filtroEd = { edificio: "", piso: "" }; estado.origen = estado.tab; }
   estado.tab = tab;
+  pintarCabecera(tab);
   const PRINCIPALES = ["cobranza", "pagos", "cuartos"];
   // Administrar cuartos se abre desde Cuartos: deja marcada esa pestaña.
   // Adelantar pago (4.7) es parte de Pagos: deja marcada esa pestaña.
@@ -446,6 +447,29 @@ function irA(tab) {
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("activa", b.dataset.tab === marcada));
   $("#contenido").innerHTML = '<p class="vacio">Cargando…</p>';
   vistas[tab]().catch(falla);
+}
+
+// Encabezado de pantalla (G14): botón de regreso + título, fuera de #contenido para que las pantallas que
+// se repintan solas no lo borren. Es el único encabezado de la app (antes solo existía «‹ Cuartos»):
+//  · Pantallas del menú Más: «‹ Más» y el título exacto que tienen en la lista MODULOS.
+//  · Adelantar pago tiene dos entradas: «‹ Pagos» si se abrió desde Pagos, «‹ Más» si se abrió desde Más.
+//  · Administrar cuartos: solo «‹ Cuartos» (sin título, como antes).
+//  · Cobranza, Pagos, Cuartos y Más no llevan encabezado.
+// estado.origen es la pantalla anterior; recargar la misma pantalla no lo cambia.
+function pintarCabecera(tab) {
+  const cab = $("#cabecera");
+  const mod = MODULOS.find((x) => x.tab === tab);
+  let destino = null, texto = "", titulo = "";
+  if (tab === "gestioncuartos") { destino = "cuartos"; texto = "‹ Cuartos"; }
+  else if (mod) {
+    destino = tab === "adelantos" && estado.origen === "pagos" ? "pagos" : "mas";
+    texto = destino === "pagos" ? "‹ Pagos" : "‹ Más";
+    titulo = mod.titulo;
+  }
+  if (!destino) { cab.hidden = true; cab.innerHTML = ""; return; }
+  cab.innerHTML = `<button class="btn" id="cab-volver" type="button">${esc(texto)}</button>${titulo ? `<h2 class="titulo-pantalla">${esc(titulo)}</h2>` : ""}`;
+  cab.hidden = false;
+  $("#cab-volver").onclick = () => irA(destino);
 }
 
 // ---------- 3c. Filtro por edificio y piso (Fase 4 · 4.5) ----------
@@ -1067,7 +1091,7 @@ async function vistaAdelantos() {
 
   $("#contenido").innerHTML = `
     ${filtroEdHTML(cat)}
-    <h2 style="margin:0 0 4px">${periodo ? "Pago adelantado de " + mesDe(periodo) : "Pago adelantado del mes siguiente"}</h2>
+    <h3 class="titulo-pantalla sub" style="margin:0 0 4px">${periodo ? "Pago adelantado de " + mesDe(periodo) : "Pago adelantado del mes siguiente"}</h3>
     <p class="suave" style="margin:0 0 10px">Solo un mes por delante y solo si el mes en curso ya está pagado.</p>
     <p class="suave"><b>${pueden}</b> pueden adelantar · <b>${yaAdel}</b> ya adelantaron</p>
     <label>Buscar <input id="ad-q" placeholder="Cuarto o nombre" value="${esc(estado.adelQ)}"></label>
@@ -1558,14 +1582,13 @@ async function eliminarCuarto(c, boton) {
 const esCuartoSinMedidor = (c) => !c.medidor && c.activo !== false && c.estado !== "Inactivo";
 
 // Subpestañas Cuartos | Medidores de Administrar cuartos, con el botón para volver a la pantalla Cuartos.
+// El botón «‹ Cuartos» ahora lo pinta el encabezado común (pintarCabecera).
 function selectorGestion(vista) {
-  return `<div class="acciones" style="margin-top:0"><button class="btn" id="gc-volver" type="button">‹ Cuartos</button></div>
-    <div class="filtros" style="margin-top:10px">
+  return `<div class="filtros" style="margin-top:0">
       <button class="btn pestana ${vista === "cuartos" ? "primario" : ""}" aria-pressed="${vista === "cuartos"}" data-gsub="cuartos" type="button">🛏️ Cuartos</button>
       <button class="btn pestana ${vista === "medidores" ? "primario" : ""}" aria-pressed="${vista === "medidores"}" data-gsub="medidores" type="button">⚡ Medidores</button></div>`;
 }
 function activarSelectorGestion() {
-  $("#gc-volver").onclick = () => irA("cuartos");
   $("#contenido").querySelectorAll("[data-gsub]").forEach((b) => b.addEventListener("click", () => {
     estado.gestCuartos.vista = b.dataset.gsub;
     irA("gestioncuartos");
